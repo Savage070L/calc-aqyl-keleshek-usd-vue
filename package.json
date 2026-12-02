@@ -1,0 +1,25 @@
+{
+  "name": "aqyl-keleshek-usd-calculator",
+  "version": "1.0.0",
+  "description": "Калькулятор ГОНС Aqyl Keleshek USD (долларовый) — государственное образовательное накопительное страхование",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:core": "vite build --config vite.core.config.js",
+    "build:pages": "vite build --base /calc-aqyl-keleshek-usd-vue/ --outDir docs --emptyOutDir",
+    "check:core": "node tools/check-core-purity.mjs",
+    "test:core": "node tools/check-core-purity.mjs && node tools/compare-oracle.mjs"
+  },
+  "dependencies": {
+    "html2canvas": "1.4.1",
+    "jspdf": "4.2.1",
+    "qrcode-generator": "2.0.4",
+    "vue": "^3.4.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.0.0",
+    "vite": "^5.0.0"
+  }
+}

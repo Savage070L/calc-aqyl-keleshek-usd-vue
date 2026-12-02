@@ -1,0 +1,146 @@
+stages:
+  - update
+  - build
+  - deploy
+
+cache:
+  paths:
+    - node_modules/
+
+#
+# Обновление курса USD от НБРК (https://nationalbank.kz/rss/rates_all.xml).
+# Запускается ТОЛЬКО по расписанию (Pipeline Schedules), привязанному к
+# публикациям НБРК в 11:02 и 15:32 по Алматы. Коммитит только при изменении
+# курса/даты; сам коммит запускает обычный pipeline, который пересобирает
+# и деплоит проект. Файл лежит в public/ — vite копирует его в корень dist/.
+#
+update_usd_rate:
+  stage: update
+  tags:
+    - prod
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  script:
+    - |
+      URL="https://nationalbank.kz/rss/rates_all.xml"
+      XML=$(curl -sf --max-time 20 "$URL" || true)
+
+      if [ -z "$XML" ]; then
+        echo "WARNING: NBRK request failed, keeping existing file"
+        exit 0
+      fi
+
+      BLOCK=$(echo "$XML" | sed 's/></>\n</g' | grep -A6 '<title>USD</title>' || true)
+
+      RATE=$(echo "$BLOCK"  | sed -n 's/.*<description>\([0-9.,][0-9.,]*\)<\/description>.*/\1/p' | head -1 | tr ',' '.')
+      FDATE=$(echo "$BLOCK" | sed -n 's/.*<pubDate>\([0-9.][0-9.]*\)<\/pubDate>.*/\1/p' | head -1)
+      QUANT=$(echo "$BLOCK" | sed -n 's/.*<quant>\([0-9][0-9]*\)<\/quant>.*/\1/p' | head -1)
+
+      if [ -z "$RATE" ] || [ -z "$FDATE" ]; then
+        echo "WARNING: could not parse USD from rates_all.xml, keeping existing file"
+        exit 0
+      fi
+
+      if [ -n "$QUANT" ] && [ "$QUANT" -gt 1 ] 2>/dev/null; then
+        RATE=$(awk -v r="$RATE" -v q="$QUANT" 'BEGIN{printf "%g", r/q}')
+      fi
+
+      if ! awk -v r="$RATE" 'BEGIN{exit !(r+0 > 50 && r+0 < 100000)}'; then
+        echo "WARNING: parsed rate '$RATE' looks invalid, keeping existing file"
+        exit 0
+      fi
+
+      echo "Parsed rate: $RATE, date: $FDATE (NBRK rss/rates_all.xml)"
+
+      # Сверяем ДО записи файла: поле "updated" меняется при каждом запуске,
+      # поэтому одной проверки `git diff` было бы мало — она всегда видела бы
+      # изменение и коммитила впустую (а каждый коммит = пересборка + деплой).
+      CUR_RATE=$(sed -n 's/.*"rate": *\([0-9.]*\).*/\1/p'  public/usd-rate.json 2>/dev/null | head -1)
+      CUR_DATE=$(sed -n 's/.*"date": *"\([^"]*\)".*/\1/p' public/usd-rate.json 2>/dev/null | head -1)
+      if [ "$RATE" = "$CUR_RATE" ] && [ "$FDATE" = "$CUR_DATE" ]; then
+        echo "Rate unchanged ($RATE @ $FDATE) — nothing to update"
+        exit 0
+      fi
+
+      STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      mkdir -p public
+      printf '{\n  "rate": %s,\n  "date": "%s",\n  "updated": "%s"\n}\n' "$RATE" "$FDATE" "$STAMP" > public/usd-rate.json
+
+      git config user.name  "gitlab-ci-bot"
+      git config user.email "gitlab-ci-bot@git.sys.corp"
+
+      git add public/usd-rate.json
+
+      if git diff --cached --quiet; then
+        echo "Rate unchanged"
+        exit 0
+      fi
+
+      git commit -m "chore: update USD rate from NBRK"
+      git push "https://oauth2:${GL_PUSH_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" HEAD:main
+
+#
+# Сборка проекта
+#
+prod_build:
+  stage: build
+  tags:
+    - prod
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "schedule" && $CI_COMMIT_BRANCH == "main"'
+  script:
+    # Vite 5 требует Node >=18. На Node 16 сборка падает глубоко внутри vite
+    # («crypto.getRandomValues is not a function»), поэтому проверяем заранее
+    # и говорим об этом внятно.
+    - |
+      if ! node -e 'process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)'; then
+        echo "ERROR: на раннере Node $(node -v), а для сборки нужен Node 18+."
+        echo "Поставьте Node 18/20 на prod-раннер (или дайте раннеру nvm)."
+        exit 1
+      fi
+    - npm ci
+    - npm run build
+  artifacts:
+    paths:
+      - dist/
+    # ⚠️ 15 минут БЫЛО МАЛО: пять проектов делят один prod-раннер, и у
+    #    последнего в очереди артефакт истекал до его же деплоя.
+    expire_in: 1 day
+
+#
+# Деплой.
+# Каталог берётся из переменной APP_PATH (GitLab → Settings → CI/CD → Variables),
+# в самом файле путь не зашит — так один и тот же .gitlab-ci.yml подходит всем
+# калькуляторам, различаются только значения переменной в настройках проекта.
+#
+prod_deploy:
+  stage: deploy
+  tags:
+    - prod
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "schedule" && $CI_COMMIT_BRANCH == "main"'
+  script:
+    # Страховка: без неё незаданная APP_PATH превратит `rm -rf "$APP_PATH"/*`
+    # в `rm -rf /*` на сервере.
+    - |
+      if [ -z "$APP_PATH" ]; then
+        echo "ERROR: APP_PATH is not set — GitLab > Settings > CI/CD > Variables"
+        exit 1
+      fi
+    # ⚠️⚠️ ПРОВЕРКА ПЕРЕД ОЧИСТКОЙ — ЭТО И ЕСТЬ ПОЧИНКА. 2026-09-03 у последнего
+    #   в очереди проекта истёк артефакт сборки: `rm -rf` уже отработал, `cp`
+    #   упал, и на сайте осталась ПУСТАЯ папка. Теперь job падает ДО очистки,
+    #   и на проде остаётся рабочая старая версия.
+    - |
+      if [ ! -d dist ] || [ -z "$(ls -A dist 2>/dev/null)" ]; then
+        echo "ERROR: каталог dist пуст или отсутствует — выкладывать нечего."
+        echo "Скорее всего истёк артефакт сборки: перезапустите prod_build."
+        exit 1
+      fi
+    # ⚠️ ПИШЕМ ТОЛЬКО ВНУТРЬ "$APP_PATH" — ровно как было. Пробовали «подмену
+    #   встык» через "$APP_PATH.new"/"$APP_PATH.old" и ОТКАЗАЛИСЬ: она требует
+    #   прав на РОДИТЕЛЬСКИЙ каталог, которых у деплой-пользователя может не
+    #   быть, а при слэше в конце APP_PATH `mv` уводил бы каталог сам в себя.
+    - mkdir -p "$APP_PATH"
+    - rm -rf "$APP_PATH"/*
+    - cp -r dist/. "$APP_PATH"/
