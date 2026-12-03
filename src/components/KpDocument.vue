@@ -118,20 +118,22 @@
         </div>
         <div class="kp-metric kp-metric--blue">
           <span class="kp-metric__ic"><Icon name="gift" :size="20" :stroke="2" /></span>
-          <b>{{ t('kp.stateValue', { std: pct(cfg.stateBonusRate.standard), ben: pct(cfg.stateBonusRate.benefit) }) }}</b>
+          <!-- 03.12.2026, заказчик: одна цифра — по расчёту (льгота — 7 %, без льготы — 5 %), не «5 % и 7 %» -->
+          <b>{{ pct(result.stateBonusRate) }}{{ hasBenefit ? '*' : '' }}</b>
           <p>{{ t('kp.stateText') }}</p>
         </div>
         <div class="kp-metric kp-metric--gold">
           <span class="kp-metric__ic"><Icon name="cap" :size="20" :stroke="2" /></span>
-          <b>{{ t('kp.sokValue', { mrp: cfg.sokMrp.standard }) }}</b>
-          <p>{{ t('kp.sokText', sokVars) }}</p>
+          <!-- и СОК — одна сумма: детям-сиротам 120 МРП, остальным 60 (раньше крупно всегда 60, в тексте — обе) -->
+          <b>{{ t('kp.sokValue', { mrp: sokMrpOwn }) }}</b>
+          <p>{{ t(isOrphan ? 'kp.sokTextOrphan' : 'kp.sokText', sokVars) }}</p>
         </div>
       </div>
       <p class="kp-participants">
         <span class="kp-participants__ic"><Icon name="child" :size="20" :stroke="2" /></span>
         <span v-html="t('kp.participants', { range: ageRange })"></span>
       </p>
-      <p class="kp-footnote">{{ t('kp.footnote', { rate: pct(cfg.stateBonusRate.benefit) }) }}</p>
+      <p v-if="hasBenefit" class="kp-footnote">{{ t('kp.footnote', { rate: pct(result.stateBonusRate) }) }}</p>
     </section>
 
     <!-- 6. Основное покрытие -->
@@ -272,15 +274,14 @@ const payout = computed(() => {
 });
 const payoutAlt = computed(() => alt(props.result.totalPayout));
 
-// Стартовый капитал этого ребёнка: детям-сиротам — 120 МРП, остальным — 60
-const sokMrpOwn = computed(() =>
-  (props.result.benefitCategory === 'orphan' ? cfg.sokMrp.orphan : cfg.sokMrp.standard));
-// Суммы СОК — в тенге всегда (их задаёт государство): МРП года × число МРП
+// Льгота выбрана — премия государства 7 % (любая льготная категория); сироте — и СОК 120 МРП, остальным — 60
+const hasBenefit = computed(() => !!props.result.benefitCategory && props.result.benefitCategory !== 'none');
+const isOrphan = computed(() => props.result.benefitCategory === 'orphan');
+const sokMrpOwn = computed(() => (isOrphan.value ? cfg.sokMrp.orphan : cfg.sokMrp.standard));
+// Сумма СОК — в тенге всегда (её задаёт государство): МРП года × число МРП этого ребёнка
 const sokVars = computed(() => ({
   year: cfg.mrpYear,
-  amount: formatMoney(cfg.mrp * cfg.sokMrp.standard, '₸'),
-  mrpOrphan: cfg.sokMrp.orphan,
-  amountOrphan: formatMoney(cfg.mrp * cfg.sokMrp.orphan, '₸'),
+  amount: formatMoney(cfg.mrp * sokMrpOwn.value, '₸'),
 }));
 const ageRange = computed(() => {
   const a = cfg.kpParticipantsAge || { from: 1, to: 18 };
@@ -323,7 +324,15 @@ onMounted(() => { loadKpFonts(); });
 @font-face { font-family: 'NeoSansPro'; font-style: normal; font-weight: 500 600; font-display: swap; src: url('../assets/kp/fonts/neosans-500.woff2') format('woff2'); }
 @font-face { font-family: 'NeoSansPro'; font-style: normal; font-weight: 700; font-display: swap; src: url('../assets/kp/fonts/neosans-700.woff2') format('woff2'); }
 @font-face { font-family: 'NeoSansPro'; font-style: normal; font-weight: 800 900; font-display: swap; src: url('../assets/kp/fonts/neosans-800.woff2') format('woff2'); }
-@font-face { font-family: 'TengeSign'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('../assets/kp/fonts/tenge-sign.woff2') format('woff2'); }
+/* ₸ — свой маленький шрифт. Высота строки у него была 1,069 / 0,293 высоты буквы против 0,765 / 0,235
+   у Neo Sans, и Chrome пользователя мерил по нему всю строку «10 038 768 ₸»: в PDF сумма вставала
+   на 12 px выше своего места и наезжала на подпись (03.12.2026). В файле v2 высота строки — как у
+   Neo Sans (знак ₸ высотой 0,714 в неё помещается); то же — переопределением ниже, на случай кеша. */
+@font-face {
+  font-family: 'TengeSign'; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url('../assets/kp/fonts/tenge-sign-v2.woff2') format('woff2');
+  ascent-override: 76.5%; descent-override: 23.5%; line-gap-override: 0%;
+}
 </style>
 
 <style scoped>

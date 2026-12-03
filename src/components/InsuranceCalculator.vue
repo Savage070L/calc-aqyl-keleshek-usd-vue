@@ -73,6 +73,10 @@
             <div v-show="tab === 'schedule'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="schedule" /></div>
             <div v-show="tab === 'surrender'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="surrender" /></div>
             <div v-show="tab === 'payments'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="payments" /></div>
+            <!-- Вузы и колледжи — справочник, не расчёт: в PDF и при печати не идут (--noprint);
+                 v-if — списки (≈ 700 строк) грузятся, только когда вкладку открыли -->
+            <div v-if="tab === 'vuz'" class="tab-panel tab-panel--noprint" role="tabpanel"><EduTab kind="vuz" /></div>
+            <div v-if="tab === 'college'" class="tab-panel tab-panel--noprint" role="tabpanel"><EduTab kind="college" /></div>
           </div>
         </template>
 
@@ -102,7 +106,7 @@
     <!-- Страница «Коммерческое предложение» — вне рамки калькулятора (в копию для PDF не попадает).
          Открывается кнопкой «Скачать в PDF» в карточке продукта; файл — уже оттуда. -->
     <Teleport to="body">
-      <KpBuilder v-if="kpOpen && shownResult" :result="shownResult" :busy="pdfBusy"
+      <KpBuilder v-if="kpOpen && shownResult" :result="shownResult" :busy="pdfBusy" :frame="frameRef"
                  @close="kpOpen = false" @pdf="doPdf" @print="doPrint" />
     </Teleport>
   </div>
@@ -119,6 +123,7 @@ import ProgramCard from './ProgramCard.vue';
 import HeroCards from './HeroCards.vue';
 import OverviewTab from './OverviewTab.vue';
 import TableTab from './TableTab.vue';
+import EduTab from './EduTab.vue';
 import InfoModal from './InfoModal.vue';
 import KpDocument from './KpDocument.vue';
 import KpBuilder from './KpBuilder.vue';
@@ -145,6 +150,9 @@ const TABS = [
   { key: 'schedule', icon: 'bars' },
   { key: 'surrender', icon: 'coins' },
   { key: 'payments', icon: 'calendar' },
+  // перечни организаций, где можно потратить накопления (02.12.2026, PDF «Финансового центра»)
+  { key: 'vuz', icon: 'cap' },
+  { key: 'college', icon: 'briefcase' },
 ];
 const tab = ref('overview');
 
@@ -422,7 +430,10 @@ async function doPdf() {
 }
 
 /* ── Вкладки ── */
-.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(8px + 2 * var(--tall)); }
+/* Вкладок шесть (02.12.2026 + «Вузы», «Колледжи»): по ширине надписи, растягиваются на всю строку;
+   если не помещаются (окно уже ~1300 px, планшет, телефон) — листаются вбок с полосой прокрутки */
+.tabs { display: flex; gap: calc(8px + 2 * var(--tall)); overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
 .tab {
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   height: calc(42px + 8 * var(--tall)); padding: 0 12px;
@@ -431,9 +442,8 @@ async function doPdf() {
   font-size: calc(14px + 1 * var(--tall)); font-weight: 700; font-family: inherit; cursor: pointer;
   box-shadow: 0 2px 8px rgba(20, 50, 90, 0.04);
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-  white-space: nowrap; min-width: 0;
+  white-space: nowrap; flex: 1 0 auto;
 }
-.tab span { overflow: hidden; text-overflow: ellipsis; }
 .tab:hover:not(.on) { border-color: #C9D6E5; }
 .tab.on { background: var(--navy); border-color: var(--navy); color: #FFFFFF; box-shadow: 0 6px 16px rgba(31, 59, 92, 0.25); }
 /* полоса прокрутки вкладок: светлая дорожка, тёмный бегунок (как выбранная вкладка) */
@@ -542,5 +552,6 @@ async function doPdf() {
   .left, .tabs, .tabs-bar { display: none; }
   .layout { grid-template-columns: 1fr; padding: 0; }
   .tab-panel { display: block !important; margin-bottom: 14px; break-inside: avoid-page; }
+  .tab-panel--noprint { display: none !important; }
 }
 </style>

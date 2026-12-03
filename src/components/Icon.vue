@@ -119,6 +119,9 @@
     <template v-else-if="name === 'wallet'">
       <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" /><rect x="4" y="8" width="16.5" height="11.5" rx="2.5" /><path d="M16 13.8h1.5" />
     </template>
+    <template v-else-if="name === 'pin'"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" /><circle cx="12" cy="10" r="2.4" /></template>
+    <template v-else-if="name === 'phone'"><path d="M6.6 3.5h2.6l1.4 4.2-1.9 1.3a12 12 0 0 0 6.3 6.3l1.3-1.9 4.2 1.4v2.6a2.1 2.1 0 0 1-2.1 2.1A15.9 15.9 0 0 1 4.5 5.6a2.1 2.1 0 0 1 2.1-2.1z" /></template>
+    <template v-else-if="name === 'search'"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></template>
     <template v-else-if="name === 'globe'">
       <circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17" /><path d="M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z" />
     </template>

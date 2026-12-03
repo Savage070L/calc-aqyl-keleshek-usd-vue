@@ -11,10 +11,13 @@
  * on the window, e.g. calc(44px + 12 * var(--tall))); re-checked on window resize.
  */
 
+// окно элемента: в PDF подгонка повторяется в iframe шириной в лист (см. refitText)
+const winOf = (el) => (el.ownerDocument && el.ownerDocument.defaultView) || window;
+
 function computeAvailableWidth(el) {
   const parent = el.parentElement;
   if (!parent) return 0;
-  const cs = getComputedStyle(parent);
+  const cs = winOf(el).getComputedStyle(parent);
   const pad = parseFloat(cs.paddingLeft || 0) + parseFloat(cs.paddingRight || 0);
   return parent.clientWidth - pad - 1;
 }
@@ -22,7 +25,7 @@ function computeAvailableWidth(el) {
 function maxSize(el, opts) {
   if (opts.max !== 'css') return opts.max ?? 60;
   el.style.fontSize = '';                               // снять прошлую подгонку и прочитать CSS
-  return Math.floor(parseFloat(getComputedStyle(el).fontSize)) || 60;
+  return Math.floor(parseFloat(winOf(el).getComputedStyle(el).fontSize)) || 60;
 }
 
 function fitOne(el) {
@@ -41,10 +44,23 @@ function fitOne(el) {
   }
 }
 
+/**
+ * PDF (03.12.2026): копия страницы раскладывается в iframe шириной 1000 px, а размер шрифта,
+ * подогнанный на экране (на телефоне — меньше, на большом мониторе — больше), попадал в файл
+ * как есть. Здесь — та же подгонка уже по ширине листа.
+ */
+export function refitText(root) {
+  root.querySelectorAll('[data-fit-text]').forEach((el) => {
+    try { el._fitOpts = JSON.parse(el.dataset.fitText || '{}'); } catch { el._fitOpts = {}; }
+    fitOne(el);
+  });
+}
+
 export const vFitText = {
   mounted(el, binding) {
     const opts = (binding && typeof binding.value === 'object' && binding.value) || {};
     el._fitOpts = opts;
+    el.dataset.fitText = JSON.stringify(opts);   // метка для копии в PDF: там подгонка — заново
 
     const run = () => fitOne(el);
     el._fitRun = run;

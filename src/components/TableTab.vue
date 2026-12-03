@@ -54,11 +54,13 @@
            02.12.2026 по просьбе заказчика — две половины рядом: слева взносы 1…k, справа k+1…n
            (в одну колонку между столбцами было слишком много пустого места). Это одна таблица:
            строки половин на одной высоте, шапка и «Итого» общие, PDF делит её по строкам как раньше.
-           На узком экране (телефон) — одной колонкой. -->
-      <table v-else class="dt dt--pay">
+           На телефоне — одной колонкой. В разметке ОБА варианта, какой виден — решает CSS (@media):
+           копия для PDF раскладывается на 1000 px, и в файле всегда две половины — даже с телефона. -->
+      <template v-else>
+      <table v-for="v in payVariants" :key="v.cls" class="dt dt--pay" :class="v.cls">
         <thead>
           <tr>
-            <template v-for="h in payHalves" :key="h">
+            <template v-for="h in v.halves" :key="h">
               <th class="th-no" :class="{ sep: h > 1 }">{{ t('table.no') }}</th>
               <th>{{ t('table.payDate') }}</th>
               <th>{{ t('table.amount') }}</th>
@@ -66,7 +68,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(line, i) in payLines" :key="i">
+          <tr v-for="(line, i) in v.lines" :key="i">
             <template v-for="(p, h) in line" :key="h">
               <td class="c-no" :class="[`h${h}`, { sep: h > 0 }]">{{ p ? p.no : '' }}</td>
               <td class="c-date" :class="`h${h}`">{{ p ? formatDate(p.date) : '' }}</td>
@@ -76,19 +78,20 @@
         </tbody>
         <tfoot>
           <tr>
-            <template v-if="payHalves > 1"><td></td><td></td><td></td></template>
-            <td :class="{ sep: payHalves > 1 }"></td>
+            <template v-if="v.halves > 1"><td></td><td></td><td></td></template>
+            <td :class="{ sep: v.halves > 1 }"></td>
             <td class="c-date">{{ t('table.totalRow') }}</td>
             <td class="c-total">{{ m(result.paymentsTotal) }}</td>
           </tr>
         </tfoot>
       </table>
+      </template>
     </div>
   </section>
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { computed } from 'vue';
 import Icon from './Icon.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import { formatDate } from '../composables/useInsuranceCalc.js';
@@ -111,25 +114,21 @@ const META = {
   surrender: { icon: 'coins', title: 'table.surrenderTitle', tip: 'surrender' },
   payments: { icon: 'calendar', title: 'table.paymentsTitle', tip: 'payments' },
 };
-// «График взносов» — две половины рядом, когда ширины хватает (не телефон).
+// «График взносов»: две половины рядом (.pay-split) и одна колонка для телефона (.pay-single).
 // В строке таблицы — по взносу из каждой половины: [i] и [k + i]; справа последней может не быть.
-const WIDE = '(min-width: 721px)';
-const wide = ref(typeof window === 'undefined' || !window.matchMedia || window.matchMedia(WIDE).matches);
-let mq = null;
-const onWide = (e) => { wide.value = e.matches; };
-onMounted(() => {
-  if (props.kind !== 'payments' || !window.matchMedia) return;
-  mq = window.matchMedia(WIDE);
-  wide.value = mq.matches;
-  mq.addEventListener('change', onWide);
-});
-onBeforeUnmount(() => { if (mq) mq.removeEventListener('change', onWide); });
-const payHalves = computed(() => (wide.value && (props.result.payments || []).length > 1 ? 2 : 1));
-const payLines = computed(() => {
+// Один взнос (единовременно) — одной колонкой и там.
+function payLinesOf(n) {
   const list = props.result.payments || [];
-  const n = payHalves.value;
   const k = Math.ceil(list.length / n);
   return Array.from({ length: k }, (_, i) => Array.from({ length: n }, (_, h) => list[h * k + i] || null));
+}
+const payVariants = computed(() => {
+  if (props.kind !== 'payments') return [];
+  const halves = (props.result.payments || []).length > 1 ? 2 : 1;
+  return [
+    { cls: 'pay-split', halves, lines: payLinesOf(halves) },
+    { cls: 'pay-single', halves: 1, lines: payLinesOf(1) },
+  ];
 });
 
 const icon = computed(() => META[props.kind].icon);
@@ -181,6 +180,11 @@ const tipKey = computed(() => META[props.kind].tip);
 /* «График взносов» в две половины: между ними — линия (тенью внутри ячейки: она едет вместе
    с липкой шапкой и «Итого»); подсветка при наведении — только у половины под курсором */
 .dt--pay .sep { box-shadow: inset 2px 0 0 #DCE4EE; }
+.pay-single { display: none; }
+@media (max-width: 720px) {
+  .pay-split { display: none; }
+  .pay-single { display: table; }
+}
 .dt--pay tbody tr:hover td { background: transparent; }
 .dt--pay tbody tr:nth-child(even):hover td { background: #FAFCFE; }
 .dt--pay tbody tr:has(.h0:hover) .h0,

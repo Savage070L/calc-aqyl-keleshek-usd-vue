@@ -74,7 +74,8 @@ function onMaskedInput(e) {
 
 <style scoped>
 .date-field { position: relative; display: block; min-width: 0; }
-.df-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+/* z-index: поле даты (position: relative — для системного значка) иначе рисуется поверх нашего значка */
+.df-icon { position: absolute; z-index: 1; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .df-input {
   width: 100%; height: calc(36px + 10 * var(--tall));
   padding: 0 12px 0 40px;
@@ -89,8 +90,14 @@ function onMaskedInput(e) {
 }
 .df-input:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px rgba(109, 190, 69, 0.18); }
 .df-input::placeholder { color: #A7B3C3; font-weight: 500; }
-input[type="date"].df-input { color-scheme: light; }
-input[type="date"].df-input::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
+input[type="date"].df-input { color-scheme: light; position: relative; }
+/* Значок календаря — один, наш, слева (02.12.2026: в Chrome / Edge справа был ещё системный —
+   «иконки продублировались», и он наезжал на год). Системный прозрачный и лежит поверх нашего:
+   нажатие на значок по-прежнему открывает календарь, а цифры даты вводятся как раньше. */
+input[type="date"].df-input::-webkit-calendar-picker-indicator {
+  position: absolute; left: 0; top: 0; width: 40px; height: 100%;
+  margin: 0; padding: 0; opacity: 0; cursor: pointer;
+}
 .dob-input-mobile { display: none; }
 .dob-input-desktop { display: block; }
 @media (max-width: 720px) {

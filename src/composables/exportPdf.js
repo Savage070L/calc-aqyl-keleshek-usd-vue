@@ -15,6 +15,10 @@
  *      в документе, а рисует их на холсте; системный шрифт (-apple-system) холст подменял
  *      другим, более широким — слова наезжали друг на друга и «слипались».
  *   5. Холст режется на листы A4 и собирается в PDF (jsPDF). Библиотеки — по нажатию.
+ *   6. Рамка изолирована от страницы (03.12.2026): в неё копируются только стили калькулятора, а
+ *      html2canvas (отдельная сборка) работает внутри неё — шрифты меряет там же, где разложен
+ *      текст. Иначе расширения браузера и чужие стили меняли файл у одних пользователей и не
+ *      меняли у других.
  *      Лист, на который ушли только поля и низ рамки карточки (текст кончился на прошлом
  *      листе), не добавляется (02.12.2026).
  *
@@ -25,6 +29,9 @@
  *    новые <style> не пропускает.
  */
 import { loadKpFonts, KP_FONT_FACES } from './kpFonts.js';
+import { refitText } from '../directives/fitText.js';
+// html2canvas — отдельной сборкой (UMD): она загружается в саму рамку с копией (см. mountInFrame)
+import H2C_URL from 'html2canvas/dist/html2canvas.min.js?url';
 
 const PAGE_W = 1000;                                        // ширина содержимого листа, px
 const MARGIN = 28;                                          // поля листа, px
@@ -80,10 +87,57 @@ function svgToImg(svg) {
   svg.replaceWith(img);
 }
 
+/**
+ * Текст — ровно на базовую линию, как его раскладывает браузер (03.12.2026).
+ * html2canvas ставит ctx.textBaseline = 'bottom' и рисует на «верх строки + базовая линия + 1 px».
+ * Но 'bottom' — это линия нижних выносных (descent): в Chrome текст выходил выше своего места
+ * на высоту выносных минус 1 px — у суммы 40 px на 8–9 px, у строки 13 px на 2 px; в других
+ * браузерах и шрифтах — ещё больше. У пользователя «10 038 768 ₸» наезжала на подпись карточки.
+ * Пока html2canvas рисует, вывод текста переводится на 'alphabetic' с y − 1 — это и есть
+ * базовая линия из вёрстки. Маркеров списков (там у html2canvas свой расчёт) в PDF нет.
+ */
+async function withExactBaseline(win, run) {
+  const P = win.CanvasRenderingContext2D.prototype;   // холст html2canvas — в окне рамки
+  const fill = P.fillText, stroke = P.strokeText;
+  const wrap = (orig) => function exact(text, x, y, ...rest) {
+    if (this.textBaseline !== 'bottom') return orig.call(this, text, x, y, ...rest);
+    this.textBaseline = 'alphabetic';
+    try { return orig.call(this, text, x, y - 1, ...rest); } finally { this.textBaseline = 'bottom'; }
+  };
+  P.fillText = wrap(fill);
+  P.strokeText = wrap(stroke);
+  try { return await run(); } finally { P.fillText = fill; P.strokeText = stroke; }
+}
+
+/**
+ * html2canvas раскладывает свою копию документа ещё раз, и шрифт КП (font-display: swap) в ней
+ * грузится заново. Сам html2canvas ждёт только fonts.ready, а он бывает готов раньше, чем шрифт
+ * запрошен, — тогда часть текста раскладывается запасным шрифтом. Ждём шрифты явно (onclone).
+ */
+async function waitCloneFonts(doc) {
+  if (!doc.fonts) return;
+  await Promise.all(KP_FONT_FACES.map(([font, text]) => doc.fonts.load(font, text).catch(() => [])));
+  await doc.fonts.ready;
+}
+
 /** Копия «как при печати»: обёртка .pdf-root = [КП] + [рамка расчёта]. */
 function buildPrintableCopy(frame) {
   const copy = frame.cloneNode(true);
   inlineSvgStyles(frame, copy);
+  // ── Файл не зависит от экрана, с которого его скачали (03.12.2026: «тексты, объекты не так стоят») ──
+  // График: вместо экранного (на телефоне — с повёрнутыми годами, на большом мониторе — крошечный)
+  // рисунок для PDF, 900 × 300, всегда в компьютерном виде (AccumulationChart, .chart-svg--print)
+  copy.querySelectorAll('.chart-svg:not(.chart-svg--print)').forEach((s) => s.remove());
+  copy.querySelectorAll('.chart-svg--print').forEach((s) => { s.style.display = 'block'; });
+  // «Обзор» — в одну колонку: раскрытый расчёт «Из чего складывается сумма» на всю ширину, под ним график
+  copy.querySelectorAll('.overview').forEach((o) => { o.style.gridTemplateColumns = 'minmax(0, 1fr)'; });
+  // кнопки подсказок «i» — для экрана; в файле нажать их нельзя
+  copy.querySelectorAll('.info-wrap').forEach((el) => el.remove());
+  // Мягкие тени карточек и значков html2canvas рисует с ошибкой: в масштабе 1 тень ложилась светлым
+  // прямоугольником внутрь карточки «Сумма на образование» (03.12.2026, снимок пользователя).
+  // В файле они почти не видны — убираем. Внутренние тени-линии таблиц (inset) остаются.
+  copy.style.setProperty('--shadow', 'none');
+  copy.querySelectorAll('.part-ic').forEach((el) => { el.style.boxShadow = 'none'; });
   // состояние наведения на графике в файл не попадает
   copy.querySelectorAll('.col').forEach((g) => { g.classList.remove('dim'); g.style.opacity = '1'; });
   // Как при печати: без формы, вкладок, кнопок шапки и подсказок
@@ -93,9 +147,15 @@ function buildPrintableCopy(frame) {
   copy.querySelectorAll('.app-header').forEach((h) => { h.style.display = 'flex'; });
   const layout = copy.querySelector('.layout');
   if (layout) layout.style.gridTemplateColumns = 'minmax(0, 1fr)';
+  copy.querySelectorAll('.tab-panel--noprint').forEach((p) => p.remove());   // «Вузы», «Колледжи» — справочник, не расчёт
   copy.querySelectorAll('.tab-panel').forEach((p) => { p.style.display = 'block'; p.style.marginBottom = '14px'; });
   copy.querySelectorAll('.table-wrap').forEach((w) => { w.style.maxHeight = 'none'; w.style.overflow = 'visible'; });
   copy.querySelectorAll('.sbreak').forEach((b) => { b.style.display = 'block'; b.style.opacity = '1'; });
+  // «Из чего складывается сумма» — в файле всегда раскрыта, как бы ни было на экране; стрелки
+  // раскрытия в файле не нужны (03.12.2026, заказчик: «в КП показывать раскрытым»)
+  copy.querySelectorAll('.structure .part').forEach((p) => p.classList.add('open'));
+  copy.querySelectorAll('.structure .part-how').forEach((h) => { h.style.display = ''; });
+  copy.querySelectorAll('.structure .part-chev').forEach((c) => c.remove());
   copy.querySelectorAll('svg').forEach(svgToImg);
   // График на странице растянут на свою область (position: absolute, размер — по
   // окну); в файле — обычная картинка по ширине карточки со своими пропорциями.
@@ -128,6 +188,34 @@ function buildPrintableCopy(frame) {
   return doc;
 }
 
+/**
+ * Фото в карточках «Сумма на образование» / «Страховая сумма» — CSS-фон (cover, по правому краю).
+ * Фон html2canvas сперва ужимает до размера в px вёрстки и только потом увеличивает в масштаб
+ * холста — в PDF фото выходило мутным («картинки в ужасном качестве», 03.12.2026). Обычную
+ * картинку он рисует прямо из файла 3200 × 400. Поэтому в копии фон заменён <img> того же
+ * размера и места, что дал бы cover (object-fit html2canvas не понимает — размер считаем сами).
+ */
+async function heroPhotosAsImg(root) {
+  const win = root.ownerDocument.defaultView;
+  await Promise.all(Array.from(root.querySelectorAll('.hero-card')).map(async (card) => {
+    const m = /url\(["']?(.*?)["']?\)/.exec(win.getComputedStyle(card).backgroundImage);
+    if (!m) return;
+    const img = root.ownerDocument.createElement('img');
+    img.alt = '';
+    img.src = m[1];
+    try { await img.decode(); } catch { return; }            // не загрузилась — пусть остаётся фон
+    const W = card.clientWidth, H = card.clientHeight;      // область фона — внутри рамки карточки
+    const k = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const w = img.naturalWidth * k, h = img.naturalHeight * k;
+    Object.assign(img.style, {
+      position: 'absolute', right: '0', top: `${(H - h) / 2}px`, width: `${w}px`, height: `${h}px`,
+      maxWidth: 'none', margin: '0', pointerEvents: 'none', zIndex: '0',
+    });
+    card.style.backgroundImage = 'none';
+    card.prepend(img);                                      // текст карточки (.body, z-index 1) — сверху
+  }));
+}
+
 /** Невидимый iframe шириной в лист: та же ширина окна, что у html2canvas (см. п. 2). */
 async function mountInFrame(doc) {
   const iframe = document.createElement('iframe');
@@ -145,12 +233,33 @@ async function mountInFrame(doc) {
   // классы <html> (embedded и т. п.) — те же, кроме блокировки прокрутки страницы КП
   idoc.documentElement.className = document.documentElement.className.replace(/\bkpb-open\b/g, '').trim();
   idoc.documentElement.lang = document.documentElement.lang || 'ru';
+  // Только стили калькулятора. Чужие <style> (их добавляют расширения браузера и т. п.) раньше тоже
+  // копировались и меняли раскладку файла — у одних пользователей, а у других нет (03.12.2026:
+  // у пользователя сумма наезжала на подпись, у меня — нет). Свои: в сборке — <link> этого же сайта,
+  // при разработке — <style> от Vite (data-vite-dev-id).
+  const own = (node) => {
+    if (node.tagName === 'LINK') {
+      try { return new URL(node.href, location.href).origin === location.origin; } catch { return false; }
+    }
+    return node.hasAttribute('data-vite-dev-id');
+  };
   const loading = [];
   document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
+    if (!own(node)) return;
     const el = idoc.importNode(node, true);
     if (el.tagName === 'LINK') loading.push(new Promise((done) => { el.onload = done; el.onerror = done; }));
     idoc.head.appendChild(el);
   });
+  // html2canvas — внутри рамки: там же он меряет шрифты (FontMetrics берёт document своего окна) и
+  // создаёт холст. На основной странице мерить нельзя: её стили и расширения браузера сдвигали
+  // базовую линию, и крупный текст рисовался выше своего места.
+  loading.push(new Promise((done, fail) => {
+    const sc = idoc.createElement('script');
+    sc.src = H2C_URL;
+    sc.onload = done;
+    sc.onerror = () => fail(new Error('html2canvas не загрузился'));
+    idoc.head.appendChild(sc);
+  }));
   await Promise.all(loading);
   idoc.body.style.margin = '0';
   idoc.body.style.background = '#FFFFFF';
@@ -163,8 +272,12 @@ async function mountInFrame(doc) {
     await Promise.all(KP_FONT_FACES.map(([font, text]) => idoc.fonts.load(font, text).catch(() => [])));
     await idoc.fonts.ready;
   }
+  // крупные суммы (v-fit-text) — подогнать заново по ширине листа, а не окна, где нажали «Скачать»
+  refitText(root);
+  await heroPhotosAsImg(root);
   await Promise.all(Array.from(root.querySelectorAll('img')).map((img) => (img.decode ? img.decode().catch(() => {}) : null)));
-  return { iframe, root };
+  const win = iframe.contentWindow;
+  return { iframe, root, win, html2canvas: win.html2canvas };
 }
 
 /** Сдвинуть блок вниз (margin-top), чтобы он начался ровно на отметке target. */
@@ -181,8 +294,10 @@ function pushDown(el, target, topOf) {
 function splitTable(tr, target, topOf) {
   const table = tr.closest('table');
   const body = tr.parentElement;
-  // Разрыв сразу под шапкой — на новый лист вся карточка: заголовок, шапка и первая строка вместе
-  if (!table.classList.contains('pdf-tail') && body === table.tBodies[0] && body.firstElementChild === tr) {
+  // Разрыв сразу под шапкой или после 1–2 строк — на новый лист вся карточка: заголовок, шапка и
+  // строки вместе (03.12.2026: «График оплаты взносов» начинался внизу листа шапкой и одной строкой)
+  const MIN_ROWS = 3;
+  if (!table.classList.contains('pdf-tail') && body === table.tBodies[0] && Array.prototype.indexOf.call(body.rows, tr) < MIN_ROWS) {
     pushDown(table.closest('.card') || table, target, topOf);
     return;
   }
@@ -252,24 +367,68 @@ function paginate(root) {
 }
 
 /**
+ * Предпросмотр на странице КП (02.12.2026, заказчик: «показывай КП полностью»): листы РАСЧЁТА
+ * ровно как в PDF — та же копия, iframe 1000 px, те же разрывы, — картинками. КП над ними —
+ * живой KpDocument (меняется при вводе ФИО и менеджера). Расчёт в PDF начинается с нового
+ * листа, поэтому его листы от длины КП не зависят.
+ * @param {HTMLElement} frame  корневой элемент калькулятора (.app-frame)
+ * Масштаб 2, как в PDF (03.12.2026): в масштабе 1 листы на экране Retina были мутными («ужасное
+ * качество»), а тень карточки html2canvas рисовал прямоугольником.
+ * @returns {Promise<string[]>} листы — data:image/jpeg, шириной 1000 × scale px
+ */
+export async function renderCalcPages(frame, { scale = 2 } = {}) {
+  await loadKpFonts();
+  const doc = buildPrintableCopy(frame);
+  doc.querySelector('.kp')?.remove();
+  const { iframe, root, win, html2canvas } = await mountInFrame(doc);
+  try {
+    paginate(root);
+    const lastText = contentBottom(root);
+    const canvas = await withExactBaseline(win, () => html2canvas(root, {
+      scale, backgroundColor: '#FFFFFF', logging: false, useCORS: true,
+      windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H), onclone: waitCloneFonts,
+    }));
+    const pagePx = Math.floor(PAGE_H * scale);
+    let pages = Math.max(1, Math.ceil((canvas.height - 4) / pagePx));
+    if (lastText > 0) while (pages > 1 && lastText * scale <= (pages - 1) * pagePx + 1) pages--;
+    const page = document.createElement('canvas');
+    page.width = canvas.width;
+    page.height = pagePx;                                     // лист — всегда полной высоты, как в PDF
+    const ctx = page.getContext('2d');
+    const out = [];
+    for (let i = 0; i < pages; i++) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, page.width, pagePx);
+      const h = Math.min(pagePx, canvas.height - i * pagePx);
+      if (h > 0) ctx.drawImage(canvas, 0, i * pagePx, canvas.width, h, 0, 0, canvas.width, h);
+      out.push(page.toDataURL('image/jpeg', 0.92));
+    }
+    canvas.width = 0; page.width = 0;                        // освободить память холстов
+    return out;
+  } finally {
+    iframe.remove();
+  }
+}
+
+/**
  * @param {HTMLElement} frame  корневой элемент калькулятора (.app-frame)
  * @param {{ filename: string }} opts
  */
 export async function downloadPdf(frame, { filename }) {
-  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')]);
+  const { jsPDF } = await import('jspdf');
   // холст рисует шрифтом основной страницы — он должен быть загружен; картинки КП — тоже
   await Promise.all([
     loadKpFonts(),
     ...Array.from(frame.querySelectorAll('.kp img')).map((img) => (img.decode ? img.decode().catch(() => {}) : null)),
   ]);
-  const { iframe, root } = await mountInFrame(buildPrintableCopy(frame));
+  const { iframe, root, win, html2canvas } = await mountInFrame(buildPrintableCopy(frame));
   try {
     paginate(root);
     const lastText = contentBottom(root);
-    const canvas = await html2canvas(root, {
+    const canvas = await withExactBaseline(win, () => html2canvas(root, {
       scale: SCALE, backgroundColor: '#FFFFFF', logging: false, useCORS: true,
-      windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H),
-    });
+      windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H), onclone: waitCloneFonts,
+    }));
     const pdf = new jsPDF({ unit: 'pt', format: [PDF_W, PDF_H], orientation: 'portrait', compress: true });
     const page = document.createElement('canvas');
     page.width = canvas.width;
@@ -284,7 +443,7 @@ export async function downloadPdf(frame, { filename }) {
       ctx.fillRect(0, 0, page.width, h);
       ctx.drawImage(canvas, 0, i * PAGE_PX, canvas.width, h, 0, 0, canvas.width, h);
       if (i > 0) pdf.addPage([PDF_W, PDF_H], 'portrait');
-      pdf.addImage(page.toDataURL('image/jpeg', 0.9), 'JPEG', MARGIN * PT, MARGIN * PT, INNER_W, h * INNER_W / canvas.width);
+      pdf.addImage(page.toDataURL('image/jpeg', 0.92), 'JPEG', MARGIN * PT, MARGIN * PT, INNER_W, h * INNER_W / canvas.width);
     }
     canvas.width = 0; page.width = 0;                        // освободить память холстов
     pdf.save(filename);

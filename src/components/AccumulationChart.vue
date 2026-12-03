@@ -1,5 +1,5 @@
 <template>
-  <div class="chart-block" v-if="bars.length">
+  <div class="chart-block" v-if="live.bars.length">
     <h3 class="card-title">
       <span class="ct-ico"><Icon name="bars" :size="18" /></span>
       {{ t('chart.title') }}
@@ -14,29 +14,36 @@
          ваши взносы + доплата от государства + доплата от компании (просьба заказчика 30.11.2026).
          Наведение (или касание, или фокус с клавиатуры) на год — подсказка с суммами. -->
     <div ref="plot" class="plot" @mouseleave="hide">
-      <svg :viewBox="`0 0 ${W} ${H}`" class="chart-svg" role="img" :aria-label="t('chart.title')">
-        <line v-for="my in minorLines" :key="`m${my}`" :x1="padL" :x2="W - padR" :y1="my" :y2="my" class="grid-minor" />
-        <g v-for="g in gridLines" :key="g.y">
-          <line :x1="padL" :x2="W - padR" :y1="g.y" :y2="g.y" class="grid" />
-          <text v-if="g.label" :x="padL - 8" :y="g.y + 4" class="axis-y">{{ g.label }}</text>
-          <text v-if="g.label && !phone" :x="W - padR + 8" :y="g.y + 4" class="axis-y axis-y--r">{{ g.label }}</text>
+      <!-- Два рисунка из одной разметки (layout): экранный — по размеру области (ResizeObserver), и
+           для PDF — всегда 900 × 300 в компьютерном виде (03.12.2026: в файл попадал график экрана —
+           с телефона с повёрнутыми годами, с большого монитора крошечный). На экране второй скрыт. -->
+      <svg v-for="L in [live, print]" :key="L.kind" :viewBox="`0 0 ${L.W} ${L.H}`" class="chart-svg"
+           :class="{ 'chart-svg--print': L.kind === 'print' }" :role="L.kind === 'live' ? 'img' : null"
+           :aria-label="L.kind === 'live' ? t('chart.title') : null" :aria-hidden="L.kind === 'print' ? 'true' : null">
+        <line v-for="my in L.minorLines" :key="`m${my}`" :x1="L.padL" :x2="L.W - L.padR" :y1="my" :y2="my" class="grid-minor" />
+        <g v-for="g in L.gridLines" :key="g.y">
+          <line :x1="L.padL" :x2="L.W - L.padR" :y1="g.y" :y2="g.y" class="grid" />
+          <text v-if="g.label" :x="L.padL - 8" :y="g.y + 4" class="axis-y">{{ g.label }}</text>
+          <text v-if="g.label && !L.phone" :x="L.W - L.padR + 8" :y="g.y + 4" class="axis-y axis-y--r">{{ g.label }}</text>
         </g>
         <!-- подсветка выбранного года -->
-        <rect v-if="active" class="band" :x="active.slotX" :y="padT" :width="active.slotW" :height="H - padT - padB" />
-        <g v-for="(b, i) in bars" :key="b.key" class="col" :class="{ dim: hover !== null && hover !== i }">
+        <rect v-if="L.kind === 'live' && active" class="band" :x="active.slotX" :y="padT" :width="active.slotW" :height="L.H - padT - L.padB" />
+        <g v-for="(b, i) in L.bars" :key="b.key" class="col" :class="{ dim: L.kind === 'live' && hover !== null && hover !== i }">
           <rect :x="b.x" :y="b.yPrem" :width="b.w" :height="b.hPrem" class="bar-prem" />
           <rect :x="b.x" :y="b.yState" :width="b.w" :height="b.hState" class="bar-state" />
           <rect :x="b.x" :y="b.yCompany" :width="b.w" :height="b.hCompany" class="bar-company" />
-          <text v-if="b.showLabel && !phone" :x="b.x + b.w / 2" :y="H - padB + 18" class="axis-x">{{ b.label }}</text>
+          <text v-if="b.showLabel && !L.phone" :x="b.x + b.w / 2" :y="L.H - L.padB + 18" class="axis-x">{{ b.label }}</text>
           <!-- телефон: год повёрнут на 90° — читается снизу вверх, верх подписи у оси -->
-          <text v-else-if="b.showLabel" :x="b.x + b.w / 2" :y="H - padB + 6" dy="0.35em" class="axis-x axis-x--rot"
-                :transform="`rotate(-90 ${b.x + b.w / 2} ${H - padB + 6})`">{{ b.label }}</text>
+          <text v-else-if="b.showLabel" :x="b.x + b.w / 2" :y="L.H - L.padB + 6" dy="0.35em" class="axis-x axis-x--rot"
+                :transform="`rotate(-90 ${b.x + b.w / 2} ${L.H - L.padB + 6})`">{{ b.label }}</text>
         </g>
-        <!-- зоны наведения — вся высота колонки года, поверх столбцов -->
-        <rect v-for="(b, i) in bars" :key="`hit-${b.key}`" class="hit"
-              :x="b.slotX" :y="padT" :width="b.slotW" :height="H - padT - padB"
-              tabindex="0" role="button" :aria-label="b.aria"
-              @mouseenter="show(i)" @click="show(i)" @focus="show(i)" @blur="onBlur" />
+        <!-- зоны наведения — вся высота колонки года, поверх столбцов (только на экране) -->
+        <template v-if="L.kind === 'live'">
+          <rect v-for="(b, i) in L.bars" :key="`hit-${b.key}`" class="hit"
+                :x="b.slotX" :y="padT" :width="b.slotW" :height="L.H - padT - L.padB"
+                tabindex="0" role="button" :aria-label="b.aria"
+                @mouseenter="show(i)" @click="show(i)" @focus="show(i)" @blur="onBlur" />
+        </template>
       </svg>
 
       <div v-if="active" class="tip" :class="tipSide" :style="{ left: `${tipLeft}%` }" role="tooltip">
@@ -74,7 +81,7 @@ const W = ref(640), H = ref(236);
 // подписи шкалы — и слева, и справа (просьба заказчика 01.12.2026: правым столбцам
 // не нужно «вести глазами» до левого края), поэтому поля с обеих сторон
 // Телефон (≤ 480 px; просьба заказчика 02.12.2026): шкала только слева, справа подписей нет;
-// годы — каждый, повёрнуты на 90° (снизу вверх). На компьютере и в PDF — как было.
+// годы — каждый, повёрнуты на 90° (снизу вверх). На компьютере — как было, в PDF — всегда как на компьютере.
 const PHONE = '(max-width: 480px)';
 const phone = ref(typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(PHONE).matches);
 let mqPhone = null;
@@ -85,10 +92,7 @@ onMounted(() => {
   phone.value = mqPhone.matches;
   mqPhone.addEventListener('change', onPhone);
 });
-const padL = computed(() => (phone.value ? 48 : 62));
-const padR = computed(() => (phone.value ? 8 : 62));
 const padT = 10;
-const padB = computed(() => (phone.value ? 38 : 28));   // повёрнутый год «2040» — ~26 px
 
 // ── Части суммы по годам — как в «Из чего складывается сумма» (G22 / G23 / G24 книги) ──
 //   • ваши взносы — уплачено к дате (график взносов);
@@ -126,18 +130,12 @@ const maxVal = computed(() => Math.max(1, ...rows.value.map((r) => r.total * k.v
 // с «круглым» шагом 1 / 2 / 2,5 / 5. На шкале около 10 млн это шаг 1 млн — видно, где «7 млн»
 // (просьба заказчика 01.12.2026: «по осям нужно больше подписей»).
 const MIN_TICK_GAP = 16;
-// не больше 11 подписей: на высоком графике иначе шаг 0,5 млн — подписи сливаются в столбик
-const ticks = computed(() => Math.min(11, Math.max(3, Math.floor((H.value - padT - padB.value) / MIN_TICK_GAP))));
 function niceStep(max, n) {
   const raw = max / n;
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
   const m = raw / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
 }
-const step = computed(() => niceStep(maxVal.value, ticks.value));
-const top = computed(() => Math.ceil(maxVal.value / step.value) * step.value);
-const y = (v) => padT + (H.value - padT - padB.value) * (1 - v / top.value);
-
 function short(v) {
   const kk = locale.value === 'kk';
   const pre = isUsd.value ? '$' : '';
@@ -153,40 +151,41 @@ function short(v) {
 // понравились («годы не умещаются»).
 const LABEL_W = 32;                             // «2040» при шрифте 12 px + зазор
 const LABEL_W_ROT = 13;                         // повёрнутый «2040» (телефон) — высота строки 11 px + зазор
-const labelW = computed(() => (phone.value ? LABEL_W_ROT : LABEL_W));
-const xEvery = computed(() => {
-  const slot = (W.value - padL.value - padR.value) / Math.max(1, rows.value.length);
-  return Math.max(1, Math.ceil(labelW.value / slot));
-});
 
-const gridLines = computed(() => {
-  const out = [];
+// Разметка графика для области W × H (px). Экран — live (размер области, телефон — по matchMedia),
+// PDF — print: всегда 900 × 300 в компьютерном виде (шкала с обеих сторон, годы горизонтально).
+const PRINT_W = 900, PRINT_H = 300;
+function layout(kind, Wv, Hv, ph) {
+  const padL = ph ? 48 : 62;
+  const padR = ph ? 8 : 62;
+  const padB = ph ? 38 : 28;   // повёрнутый год «2040» — ~26 px
+  // не больше 11 подписей: на высоком графике иначе шаг 0,5 млн — подписи сливаются в столбик
+  const ticks = Math.min(11, Math.max(3, Math.floor((Hv - padT - padB) / MIN_TICK_GAP)));
+  const step = niceStep(maxVal.value, ticks);
+  const top = Math.ceil(maxVal.value / step) * step;
+  const y = (v) => padT + (Hv - padT - padB) * (1 - v / top);
+
+  const gridLines = [];
   // «0» не подписываем (просьба заказчика 02.12.2026: «значение 0 не нужно показывать») — линия остаётся
-  for (let v = 0; v <= top.value + 1e-9; v += step.value) out.push({ y: y(v), label: v > 0 ? short(v) : '' });
-  return out;
-});
-// Низкий график: подписи через 2 (или 5) — между ними тонкие линии без подписи на каждой
-// единице (1 млн, 2 млн…), чтобы «7 млн» было видно и тут.
-const minorLines = computed(() => {
-  const p = Math.pow(10, Math.floor(Math.log10(step.value)));
-  const m = Math.round(step.value / p * 10) / 10;
-  if (m !== 2 && m !== 5) return [];
-  const pxPer = (H.value - padT - padB.value) / top.value * p;
-  if (pxPer < 6) return [];
-  const out = [];
-  for (let v = p; v < top.value - 1e-9; v += p) {
-    if (Math.abs(v / step.value - Math.round(v / step.value)) > 1e-6) out.push(y(v));
-  }
-  return out;
-});
+  for (let v = 0; v <= top + 1e-9; v += step) gridLines.push({ y: y(v), label: v > 0 ? short(v) : '' });
 
-const bars = computed(() => {
+  // Низкий график: подписи через 2 (или 5) — между ними тонкие линии без подписи на каждой
+  // единице (1 млн, 2 млн…), чтобы «7 млн» было видно и тут.
+  const minorLines = [];
+  const p = Math.pow(10, Math.floor(Math.log10(step)));
+  const m = Math.round(step / p * 10) / 10;
+  if ((m === 2 || m === 5) && (Hv - padT - padB) / top * p >= 6) {
+    for (let v = p; v < top - 1e-9; v += p) {
+      if (Math.abs(v / step - Math.round(v / step)) > 1e-6) minorLines.push(y(v));
+    }
+  }
+
   const n = rows.value.length;
-  if (!n) return [];
-  const slot = (W.value - padL.value - padR.value) / n;
+  const slot = (Wv - padL - padR) / Math.max(1, n);
+  const labelW = ph ? LABEL_W_ROT : LABEL_W;
+  const every = Math.max(1, Math.ceil(labelW / slot));
   const w = Math.min(64, Math.max(5, slot * 0.62));
-  const every = xEvery.value;
-  return rows.value.map((r, i) => {
+  const bars = rows.value.map((r, i) => {
     // суммы для подсказки — в тенге, как в ядре (money() сам переводит в валюту экрана).
     // Столбец = расчётная сумма: снизу ваши взносы, над ними доплата государства, сверху
     // доплата компании — в том же порядке, что полоса «Из чего складывается сумма»
@@ -202,37 +201,40 @@ const bars = computed(() => {
     const isEnd = i === n - 1;
     return {
       key: r.row,
-      x: padL.value + slot * i + (slot - w) / 2,
+      x: padL + slot * i + (slot - w) / 2,
       w,
-      slotX: padL.value + slot * i,
+      slotX: padL + slot * i,
       slotW: slot,
-      yPrem, hPrem: H.value - padB.value - yPrem,
+      yPrem, hPrem: Hv - padB - yPrem,
       yState, hState: yPrem - yState,
       yCompany, hCompany: yState - yCompany,
       label,
       // соседняя с последней подпись — только если не наезжает на неё
-      showLabel: isEnd || (i % every === 0 && (n - 1 - i) * slot >= labelW.value),
+      showLabel: isEnd || (i % every === 0 && (n - 1 - i) * slot >= labelW),
       premiums: r.premiums, state: r.state, company: r.company, total: r.total,
       dateText: t(isEnd ? 'chart.endDate' : 'chart.onDate', { date: formatDate(r.date) }),
       aria: `${label}: ${t('chart.total')} ${money(r.total)}`,
     };
   });
-});
+  return { kind, W: Wv, H: Hv, phone: ph, padL, padR, padB, gridLines, minorLines, bars };
+}
+const live = computed(() => layout('live', W.value, H.value, phone.value));
+const print = computed(() => layout('print', PRINT_W, PRINT_H, false));
 
 // ── Подсказка ──
 const plot = ref(null);
 const hover = ref(null);
-const active = computed(() => (hover.value === null ? null : bars.value[hover.value] ?? null));
+const active = computed(() => (hover.value === null ? null : live.value.bars[hover.value] ?? null));
 // Подсказка — сбоку от колонки (справа, если колонка в левой половине; иначе слева),
 // у края колонки, чтобы не закрывать сам столбец.
 const tipSide = computed(() => {
   const b = active.value;
-  return b && (b.slotX + b.slotW / 2) / W.value > 0.55 ? 'to-left' : 'to-right';
+  return b && (b.slotX + b.slotW / 2) / live.value.W > 0.55 ? 'to-left' : 'to-right';
 });
 const tipLeft = computed(() => {
   const b = active.value;
   if (!b) return 0;
-  return ((tipSide.value === 'to-left' ? b.slotX : b.slotX + b.slotW) / W.value) * 100;
+  return ((tipSide.value === 'to-left' ? b.slotX : b.slotX + b.slotW) / live.value.W) * 100;
 });
 
 function show(i) { hover.value = i; }
@@ -284,6 +286,7 @@ watch(() => props.result, hide);
    расчётом ряд низкий, с раскрытым график вытягивается вместе с ней (просьба заказчика 01.12.2026) */
 .plot { position: relative; flex: 1 1 auto; min-height: calc(130px + 30 * var(--tall)); }
 .chart-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.chart-svg--print { display: none; }   /* рисунок для PDF: на экране скрыт, в файле — вместо экранного */
 .grid { stroke: #E8EEF5; stroke-width: 1; }
 .grid-minor { stroke: #F1F5FA; stroke-width: 1; stroke-dasharray: 3 3; }
 .axis-y { fill: var(--muted); font-size: 11px; text-anchor: end; }

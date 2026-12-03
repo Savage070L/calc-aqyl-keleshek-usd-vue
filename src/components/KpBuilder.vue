@@ -82,15 +82,23 @@
         </section>
       </form>
 
-      <!-- Предпросмотр: тот же KpDocument, что уходит в PDF, уменьшенный под ширину колонки -->
+      <!-- Предпросмотр — весь PDF (02.12.2026: «показывай КП полностью»): сверху тот же KpDocument,
+           что уходит в файл (живой: меняется при вводе), ниже — листы расчёта картинками той же
+           сборки, что и PDF. Всё уменьшено под ширину колонки. -->
       <section class="kpb-preview" :aria-label="t('kpb.preview')">
         <p class="kpb-preview__bar">{{ t('kpb.preview') }}</p>
         <div ref="stage" class="kpb-stage">
           <div class="kpb-paper" :style="{ zoom: scale }">
             <KpDocument :result="result" preview />
           </div>
+          <p class="kpb-after">{{ t('kpb.afterKp') }}</p>
+          <p v-if="calcState === 'loading'" class="kpb-wait">
+            <Icon name="refresh" :size="16" :stroke="2.2" class="kpb-spin" />{{ t('kpb.calcLoading') }}
+          </p>
+          <div v-if="calcPages.length" class="kpb-sheets" :style="{ zoom: scale }">
+            <img v-for="(src, i) in calcPages" :key="i" :src="src" class="kpb-sheet" alt="" />
+          </div>
         </div>
-        <p class="kpb-after">{{ t('kpb.afterKp') }}</p>
       </section>
     </div>
   </div>
@@ -103,10 +111,12 @@ import KpDocument from './KpDocument.vue';
 import { useI18n } from '../i18n/index.js';
 import { getProductConfig } from '../core/api.js';
 import { kpInfo, kpQrWa, kpQrProduct } from '../composables/kpInfo.js';
+import { renderCalcPages } from '../composables/exportPdf.js';
 
-defineProps({
+const props = defineProps({
   result: { type: Object, required: true },
   busy: { type: Boolean, default: false },   // PDF готовится
+  frame: { type: Object, default: null },    // рамка калькулятора (.app-frame) — из неё листы расчёта
 });
 defineEmits(['close', 'pdf', 'print']);
 
@@ -124,14 +134,29 @@ const ro = typeof ResizeObserver !== 'undefined'
   })
   : null;
 
+// Листы расчёта — один раз при открытии (данные расчёта, пока открыта страница, не меняются).
+// Чуть позже открытия: рисуются 1–2 с, страница КП не должна ждать.
+const calcPages = ref([]);
+const calcState = ref('idle');
+let alive = true;
+function loadCalcPages() {
+  if (!props.frame) return;
+  calcState.value = 'loading';
+  renderCalcPages(props.frame)
+    .then((pages) => { if (alive) { calcPages.value = pages; calcState.value = 'ready'; } })
+    .catch((e) => { console.error('KP preview:', e); if (alive) calcState.value = 'error'; });
+}
+
 const backBtn = ref(null);
 onMounted(() => {
   if (stage.value) ro?.observe(stage.value);
+  setTimeout(loadCalcPages, 200);
   // страница под окном не прокручивается, пока открыт КП
   document.documentElement.classList.add('kpb-open');
   backBtn.value?.focus();
 });
 onBeforeUnmount(() => {
+  alive = false;
   ro?.disconnect();
   document.documentElement.classList.remove('kpb-open');
 });
@@ -236,7 +261,20 @@ html.kpb-open, html.kpb-open body { overflow: hidden; }
   padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: #FFFFFF; box-shadow: var(--shadow);
 }
 .kpb-paper { width: 1000px; padding: 24px; box-sizing: border-box; }
-.kpb-after { color: var(--muted); font-size: 12.5px; padding: 0 4px; }
+/* подпись перед листами расчёта — разделитель внутри предпросмотра */
+.kpb-after {
+  margin: 4px 14px 0; padding: 10px 12px; border-top: 1px dashed var(--line-strong);
+  color: var(--muted); font-size: 12.5px; font-weight: 600; text-align: center;
+}
+.kpb-wait { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px 12px 24px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.kpb-spin { animation: kpb-spin 0.9s linear infinite; }
+@keyframes kpb-spin { to { transform: rotate(360deg); } }
+/* листы расчёта — как страницы PDF: белый лист с полями, тень, зазор между листами */
+.kpb-sheets { width: 1000px; padding: 8px 24px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; }
+.kpb-sheet {
+  display: block; width: 100%; height: auto; padding: 26px; box-sizing: border-box; background: #FFFFFF;
+  border: 1px solid #E3EAF2; border-radius: 6px; box-shadow: 0 8px 24px rgba(16, 41, 74, 0.10);
+}
 
 /* Узкий экран: всё одной колонкой, прокручивается вся страница */
 @media (max-width: 900px) {
