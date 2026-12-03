@@ -2,6 +2,8 @@
  * Данные коммерческого предложения, которые вводят на странице «Коммерческое
  * предложение» (KpBuilder.vue) перед скачиванием PDF или печатью:
  * ФИО страхователя и контакты менеджера. Всё необязательно.
+ * eduList — прикладывать ли перечни вузов и колледжей (KpEduAppendix, 03.12.2026); запоминается
+ * вместе с контактами менеджера.
  *
  * Общее состояние для KpBuilder (ввод, предпросмотр) и KpDocument (PDF, печать).
  * Контакты менеджера запоминаются в этом браузере (localStorage) — менеджер вводит
@@ -16,7 +18,7 @@ import { getProductConfig } from '../core/api.js';
 import { useI18n } from '../i18n/index.js';
 
 const KEY = 'aqyl-kp-manager';
-const MANAGER_FIELDS = ['managerName', 'managerPhone', 'waSame', 'managerWa', 'managerEmail'];
+const MANAGER_FIELDS = ['managerName', 'managerPhone', 'waSame', 'managerWa', 'managerEmail', 'eduList'];
 
 function loadSaved() {
   try {
@@ -35,6 +37,7 @@ export const kpInfo = reactive({
   waSame: saved.waSame !== false,
   managerWa: typeof saved.managerWa === 'string' ? saved.managerWa : '',
   managerEmail: typeof saved.managerEmail === 'string' ? saved.managerEmail : '',
+  eduList: saved.eduList !== false,
 });
 
 watch(() => MANAGER_FIELDS.map((k) => kpInfo[k]), () => {

@@ -1,7 +1,7 @@
 <template>
   <div ref="frameRef" class="app-frame" :class="{ 'with-currency-row': hasCurrencyRow }">
     <!-- Коммерческое предложение: на экране скрыто, в PDF и при печати — первые страницы -->
-    <KpDocument v-if="shownResult" :result="shownResult" />
+    <KpDocument v-if="shownResult" :result="shownResult" :appendix="kpOpen && kpInfo.eduList" />
     <!-- Полоса с названием — только в PDF и при печати; на экране шапки нет (02.12.2026) -->
     <AppHeader />
     <!-- Дисклеймер «расчёт предварительный» — обязателен (как в Senim/Invest). Шапки на экране нет,
@@ -101,6 +101,10 @@
       </section>
     </div>
 
+    <!-- Приложение к КП — перечни вузов и колледжей: в PDF и печати после расчёта (на экране скрыто).
+         Только пока открыта страница КП и стоит галочка «Перечень вузов и колледжей». -->
+    <KpEduAppendix v-if="kpOpen && shownResult && kpInfo.eduList" />
+
     <InfoModal :open="infoOpen" @close="infoOpen = false" />
 
     <!-- Страница «Коммерческое предложение» — вне рамки калькулятора (в копию для PDF не попадает).
@@ -126,6 +130,9 @@ import TableTab from './TableTab.vue';
 import EduTab from './EduTab.vue';
 import InfoModal from './InfoModal.vue';
 import KpDocument from './KpDocument.vue';
+import KpEduAppendix from './KpEduAppendix.vue';
+import { kpInfo } from '../composables/kpInfo.js';
+import { loadEduLists } from '../composables/eduLists.js';
 import KpBuilder from './KpBuilder.vue';
 import Icon from './Icon.vue';
 import { useI18n } from '../i18n/index.js';
@@ -320,12 +327,24 @@ const pdfBusy = ref(false);
 const kpOpen = ref(false);   // страница «Коммерческое предложение»
 // «Печать» со страницы КП — печать браузера: КП и расчёт (стили @media print),
 // сама страница КП при печати скрыта.
-function doPrint() { window.print(); }
+// Перечни вузов и колледжей (приложение) грузятся при открытии страницы КП — дождаться их на странице,
+// а для печати — и логотипов организаций в приложении
+async function appendixReady() {
+  if (!kpInfo.eduList) return;
+  await loadEduLists().catch(() => {});
+  await nextTick();
+  await Promise.all(Array.from(document.querySelectorAll('.kp-appx img'))
+    .map((img) => (img.complete ? null : img.decode().catch(() => {}))));
+}
+async function doPrint() {
+  await appendixReady();
+  window.print();
+}
 async function doPdf() {
   if (!shownResult.value || pdfBusy.value) return;
   pdfBusy.value = true;
   try {
-    await nextTick();
+    await appendixReady();
     await downloadPdf(frameRef.value, { filename: `${getProductConfig().productCode}-${shownResult.value.calcDate}.pdf` });
   } catch (e) {
     console.error('PDF:', e);

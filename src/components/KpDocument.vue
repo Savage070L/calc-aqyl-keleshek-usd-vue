@@ -153,6 +153,37 @@
       <p class="kp-world"><Icon name="globe" :size="20" :stroke="1.9" />{{ t('kp.worldwide') }}</p>
     </section>
 
+    <!-- 6а. Страховая сумма простыми словами (03.12.2026, заказчик: «легко и доступно для клиента, без показа
+         методологии»): из чего складывается — цифрами этого расчёта; когда выплачивается -->
+    <section class="kp-card kp-avoid">
+      <p class="kp-eyebrow kp-eyebrow--line">{{ t('kp.saEyebrow') }}</p>
+      <h2 class="kp-h2">{{ t('kp.saTitle') }}</h2>
+      <p class="kp-text">{{ t('kp.saText') }}</p>
+      <div v-if="saIncome > 0" class="kp-sa">
+        <div class="kp-sa__part">
+          <span class="kp-sa__label">{{ t('kp.saPrem') }}</span>
+          <b>{{ money(result.totalPremiums) }}</b>
+        </div>
+        <span class="kp-sa__op"><Icon name="op-plus" :size="18" :stroke="3" /></span>
+        <div class="kp-sa__part">
+          <span class="kp-sa__label">{{ t('kp.saIncome') }}</span>
+          <b>{{ money(saIncome) }}</b>
+          <small>{{ t('kp.saIncomeNote', { rate: pct(result.interestRate) }) }}</small>
+        </div>
+        <span class="kp-sa__op"><Icon name="op-equals" :size="18" :stroke="3" /></span>
+        <div class="kp-sa__part kp-sa__part--total">
+          <span class="kp-sa__label">{{ t('kp.saTotal') }}</span>
+          <b>{{ money(result.sumAssured) }}</b>
+        </div>
+      </div>
+      <p class="kp-h3 kp-h3--sa">{{ t('kp.saWhenTitle') }}</p>
+      <ul class="kp-sa__when">
+        <li><span class="kp-sa__ic kp-sa__ic--green"><Icon name="hourglass" :size="18" :stroke="2" /></span><span>{{ t('kp.saWhen1', { total: money(result.totalPayout) }) }}</span></li>
+        <li><span class="kp-sa__ic kp-sa__ic--blue"><Icon name="heart" :size="18" :stroke="2" /></span><span>{{ t('kp.saWhen2') }}</span></li>
+        <li><span class="kp-sa__ic kp-sa__ic--gold"><Icon name="wheelchair" :size="18" :stroke="2" /></span><span>{{ t('kp.saWhen3') }}</span></li>
+      </ul>
+    </section>
+
     <!-- 7. Результат и как получить выплату -->
     <section class="kp-result kp-avoid">
       <div class="kp-result__top">
@@ -173,6 +204,37 @@
             <b><i>{{ s.n }}</i>{{ t(`kp.payStep${s.n}Title`) }}</b>
             <span>{{ t(`kp.payStep${s.n}`) }}</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7а. Если ребёнок получит грант — условие заказчика, дословно (03.12.2026) -->
+    <section class="kp-card kp-avoid">
+      <p class="kp-eyebrow kp-eyebrow--line">{{ t('kp.grantEyebrow') }}</p>
+      <h2 class="kp-h2">{{ t('kp.grantTitle') }}</h2>
+      <div class="kp-grant">
+        <div v-for="g in GRANT" :key="g.n" class="kp-grant__item">
+          <span class="kp-grant__ic"><Icon :name="g.icon" :size="22" :stroke="1.9" /></span>
+          <span>{{ t(`kp.grant${g.n}`) }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7б. Где можно учиться: число вузов и колледжей; сами перечни — приложением в конце PDF (KpEduAppendix) -->
+    <section class="kp-card kp-avoid kp-edu">
+      <div>
+        <p class="kp-eyebrow kp-eyebrow--line">{{ t('kp.eduEyebrow') }}</p>
+        <h2 class="kp-h2">{{ t('kp.eduTitle') }}</h2>
+        <p class="kp-text">{{ appendix ? `${t('kp.eduText')} ${t('kp.eduMore')}` : t('kp.eduText') }}</p>
+      </div>
+      <div class="kp-edu__stats">
+        <div class="kp-edu__stat">
+          <span class="kp-edu__ic"><Icon name="cap" :size="20" :stroke="1.9" /></span>
+          <b>{{ eduCounts.vuz }}</b><span>{{ tn('kp.eduVuz', eduCounts.vuz) }}</span>
+        </div>
+        <div class="kp-edu__stat kp-edu__stat--green">
+          <span class="kp-edu__ic"><Icon name="briefcase" :size="20" :stroke="1.9" /></span>
+          <b>{{ eduCounts.college }}</b><span>{{ tn('kp.eduCollege', eduCounts.college) }}</span>
         </div>
       </div>
     </section>
@@ -237,14 +299,16 @@ import logoFitch from '../assets/kp/kp-logo-fitch.png';
 import logoHannover from '../assets/kp/kp-logo-hannover.png';
 import logoFgsv from '../assets/kp/kp-logo-fgsv.png';
 import paySign from '../assets/kp/kp-pay-sign.jpg';
+import eduCounts from '../data/edu-counts.json';   // число вузов и колледжей (tools/edu/web/enrich.py)
 import payOffice from '../assets/kp/kp-pay-office.jpg';
 import payCoins from '../assets/kp/kp-pay-coins.jpg';
 
 const props = defineProps({
   result: { type: Object, required: true },
   preview: { type: Boolean, default: false },   // предпросмотр на странице «Коммерческое предложение» — виден на экране
+  appendix: { type: Boolean, default: false },  // приложены перечни вузов и колледжей (KpEduAppendix) — сослаться на них
 });
-const { t, termText, locale, dict } = useI18n();
+const { t, tn, termText, locale, dict } = useI18n();
 const { money, alt } = useMoney();
 const cfg = getProductConfig();
 
@@ -253,6 +317,16 @@ const COVER = [
   { n: 2, key: 'coverDisability', icon: 'wheelchair', tone: 'gold' },
   { n: 3, key: 'coverDeath', icon: 'heart', tone: 'blue' },
 ];
+// при гранте: значки — уровень образования, другой ребёнок, жильё, снятие
+const GRANT = [
+  { n: 1, icon: 'cap' },
+  { n: 2, icon: 'child' },
+  { n: 3, icon: 'home' },
+  { n: 4, icon: 'wallet' },
+];
+// Страховая сумма = ваши взносы + доход компании (за вычетом стоимости защиты) — та же разбивка, что
+// «Доплата компании → начисленные проценты на ваши взносы» в «Из чего складывается сумма»
+const saIncome = computed(() => (Number(props.result.sumAssured) || 0) - (Number(props.result.totalPremiums) || 0));
 const STEPS = [
   { n: 1, img: paySign },
   { n: 2, img: payOffice },
@@ -525,6 +599,48 @@ onMounted(() => { loadKpFonts(); });
   display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 14px;
   border-radius: 14px; background: #EAF1F9; color: var(--kp-blue); font-size: 13px; font-weight: 700;
 }
+
+/* ── 6а. Страховая сумма: взносы + доход = страховая сумма; когда выплачивается ── */
+.kp-sa {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch; gap: 10px; margin-top: 12px;
+}
+.kp-sa__part { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 1px solid var(--kp-frame); border-radius: 16px; background: var(--kp-card); }
+.kp-sa__label { color: var(--kp-text); font-size: 12.5px; font-weight: 700; line-height: 1.35; }
+.kp-sa__part b { color: var(--kp-blue-dark); font-size: 22px; line-height: 1.1; letter-spacing: -0.02em; white-space: nowrap; }
+.kp-sa__part small { color: var(--kp-muted); font-size: 11.5px; line-height: 1.35; }
+.kp-sa__part--total { border-color: #CFDCEB; background: linear-gradient(135deg, #EAF1F9, #FFFFFF); }
+.kp-sa__part--total b { color: #2F6BB8; }
+.kp-sa__op { display: flex; align-items: center; color: var(--kp-blue-light); }
+.kp-h3--sa { margin: 14px 0 8px; }
+.kp-sa__when { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.kp-sa__when li { display: flex; align-items: flex-start; gap: 10px; color: var(--kp-text); font-size: 12.5px; line-height: 1.45; }
+/* flex, не inline-flex: строчный блок html2canvas рисует поверх своего значка */
+.kp-sa__ic { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 11px; flex: none; }
+.kp-sa__ic--green { background: #E6F1E3; color: var(--kp-green-dark); }
+.kp-sa__ic--blue { background: #E6EEF8; color: #2F6BB8; }
+.kp-sa__ic--gold { background: #FBF3DF; color: #9A7420; }
+
+/* ── 7а. Грант: четыре варианта ── */
+.kp-grant { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+.kp-grant__item {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+  border: 1px solid #CFE3CB; border-radius: 16px; background: linear-gradient(180deg, #F3F9F1, #FFFFFF);
+  color: var(--kp-blue-dark); font-size: 13px; font-weight: 700; line-height: 1.4;
+}
+.kp-grant__ic { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: #E6F1E3; color: var(--kp-green-dark); }
+
+/* ── 7б. Где можно учиться ── */
+.kp-edu { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 22px; align-items: center; }
+.kp-edu__stats { display: flex; gap: 12px; }
+.kp-edu__stat {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 138px; padding: 12px 16px;
+  border: 1px solid #CFDCEB; border-radius: 16px; background: linear-gradient(135deg, #EAF1F9, #FFFFFF); color: #2F6BB8;
+}
+.kp-edu__stat b { margin-top: 6px; font-size: 32px; line-height: 1.05; letter-spacing: -0.03em; }
+.kp-edu__stat > span:last-child { color: var(--kp-text); font-size: 13px; font-weight: 700; }
+.kp-edu__ic { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 11px; background: #FFFFFF; }
+.kp-edu__stat--green { border-color: #CFE3CB; background: linear-gradient(135deg, #EEF6EC, #FFFFFF); color: var(--kp-green-dark); }
 
 /* ── 7. Результат ── */
 .kp-result {

@@ -61,6 +61,58 @@
             <div class="m-art" :style="{ backgroundImage: `url(${imgShield})` }" aria-hidden="true"></div>
           </section>
 
+          <!-- Страховая сумма простыми словами (03.12.2026, заказчик: «легко и доступно для клиента, без
+               показа полной методологии»): из чего складывается и когда выплачивается — без цифр расчёта -->
+          <section class="m-block">
+            <h3 class="m-h3"><span class="m-h3__ic m-h3__ic--blue"><Icon name="shield" :size="17" :stroke="2" /></span>{{ t('kp.saTitle') }}</h3>
+            <p class="m-text">{{ t('kp.saText') }}</p>
+            <div class="m-sa">
+              <div class="m-sa__part">
+                <span class="m-sa__ic m-sa__ic--prem"><Icon name="wallet" :size="17" :stroke="2" /></span>
+                <span class="m-sa__txt"><b>{{ t('kp.saPrem') }}</b></span>
+              </div>
+              <span class="m-sa__op"><Icon name="op-plus" :size="16" :stroke="3" /></span>
+              <div class="m-sa__part">
+                <span class="m-sa__ic m-sa__ic--inc"><Icon name="percent" :size="17" :stroke="2" /></span>
+                <span class="m-sa__txt"><b>{{ t('kp.saIncome') }}</b><small>{{ t('kp.saIncomeNote', { rate: yieldText }) }}</small></span>
+              </div>
+              <span class="m-sa__op"><Icon name="op-equals" :size="16" :stroke="3" /></span>
+              <div class="m-sa__part m-sa__part--total">
+                <span class="m-sa__ic m-sa__ic--total"><Icon name="shield" :size="17" :stroke="2" /></span>
+                <span class="m-sa__txt"><b>{{ t('kp.saTotal') }}</b></span>
+              </div>
+            </div>
+            <p class="m-sub">{{ t('kp.saWhenTitle') }}</p>
+            <ul class="m-when">
+              <li><span class="m-cov__ic m-cov--green"><Icon name="hourglass" :size="16" :stroke="2" /></span><span>{{ t('info.saWhen1') }}</span></li>
+              <li><span class="m-cov__ic m-cov--blue"><Icon name="heart" :size="16" :stroke="2" /></span><span>{{ t('kp.saWhen2') }}</span></li>
+              <li><span class="m-cov__ic m-cov--gold"><Icon name="wheelchair" :size="16" :stroke="2" /></span><span>{{ t('kp.saWhen3') }}</span></li>
+            </ul>
+          </section>
+
+          <!-- Если ребёнок получит грант — условие заказчика, дословно (как в КП) -->
+          <section class="m-block m-block--grant">
+            <h3 class="m-h3"><span class="m-h3__ic m-h3__ic--green"><Icon name="award" :size="17" :stroke="2" /></span>{{ t('kp.grantTitle') }}</h3>
+            <div class="m-grant">
+              <p v-for="g in GRANT" :key="g.n"><span class="m-grant__ic"><Icon :name="g.icon" :size="18" :stroke="2" /></span><span>{{ t(`kp.grant${g.n}`) }}</span></p>
+            </div>
+          </section>
+
+          <!-- Где можно учиться: списки вузов и колледжей с поиском — раскрываются прямо в окне -->
+          <section class="m-block">
+            <h3 class="m-h3"><span class="m-h3__ic m-h3__ic--blue"><Icon name="cap" :size="17" :stroke="2" /></span>{{ t('kp.eduEyebrow') }}</h3>
+            <p class="m-text">{{ t('info.eduText') }}</p>
+            <div class="m-edu-btns" role="group" :aria-label="t('kp.eduTitle')">
+              <button v-for="k in ['vuz', 'college']" :key="k" type="button" class="m-edu-btn" :class="[`m-edu-btn--${k}`, { on: eduOpen === k }]"
+                      :aria-expanded="eduOpen === k ? 'true' : 'false'" @click="eduOpen = eduOpen === k ? '' : k">
+                <span class="m-edu-btn__ic"><Icon :name="k === 'vuz' ? 'cap' : 'briefcase'" :size="18" :stroke="2" /></span>
+                <span class="m-edu-btn__text"><b>{{ t(`tabs.${k}`) }}</b><small>{{ eduCounts[k] }} {{ tn(k === 'vuz' ? 'kp.eduVuz' : 'kp.eduCollege', eduCounts[k]) }}</small></span>
+                <Icon name="chevron" :size="16" :stroke="2.4" class="m-edu-btn__chev" />
+              </button>
+            </div>
+            <EduTab v-if="eduOpen" :key="eduOpen" :kind="eduOpen" bare class="m-edu-list" />
+          </section>
+
           <div class="m-notes">
             <p><span class="m-note__ic"><Icon name="cap" :size="18" :stroke="2" /></span><span>{{ t('info.payout') }}</span></p>
             <p><span class="m-note__ic"><Icon name="globe" :size="18" :stroke="2" /></span><span>{{ t('info.worldwide') }}</span></p>
@@ -72,8 +124,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import Icon from './Icon.vue';
+import EduTab from './EduTab.vue';
+import eduCounts from '../data/edu-counts.json';
 import { useI18n } from '../i18n/index.js';
 import { getProductConfig } from '../core/api.js';
 // картинки — те же, что в калькуляторе (баннер программы и крупные карточки)
@@ -81,9 +135,19 @@ import banner from '../assets/program-banner-wide.jpg';
 import imgEdu from '../assets/hero-education-v2.jpg';
 import imgShield from '../assets/hero-sum-assured-wide.jpg';
 
-defineProps({ open: { type: Boolean, default: false } });
+const props = defineProps({ open: { type: Boolean, default: false } });
 const emit = defineEmits(['close']);
-const { t } = useI18n();
+const { t, tn } = useI18n();
+// открытый список: '' | 'vuz' | 'college'; при следующем открытии окна — снова свёрнуты
+const eduOpen = ref('');
+watch(() => props.open, (v) => { if (!v) eduOpen.value = ''; });
+// при гранте — те же значки, что в КП
+const GRANT = [
+  { n: 1, icon: 'cap' },
+  { n: 2, icon: 'child' },
+  { n: 3, icon: 'home' },
+  { n: 4, icon: 'wallet' },
+];
 const cfg = getProductConfig();
 const title = computed(() => t('info.title', { product: cfg.productTitle }));
 
@@ -195,6 +259,60 @@ p.m-card__text { font-size: 14px; color: #24364F; }
 .m-cov--gold  { --cv: #A87A08; --cv-bg: #FCEBC0; }
 .m-cov--blue  { --cv: #1E6FD9; --cv-bg: #DCEBFC; }
 
+/* Новые блоки (03.12.2026): страховая сумма, грант, где учиться — рамкой, как плашки ниже */
+.m-block { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; border: 1px solid #E3EAF2; border-radius: 18px; }
+.m-h3 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800; color: #13294B; line-height: 1.3; }
+.m-h3__ic { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; }
+.m-h3__ic--blue { background: #E8F1FC; color: #1E5AA8; }
+.m-h3__ic--green { background: #E8F5E1; color: #3E8E2F; }
+.m-text { font-size: 13.5px; color: #3B4A60; line-height: 1.5; }
+.m-sub { margin-top: 2px; font-size: 13px; font-weight: 800; color: #13294B; }
+/* взносы + доход = страховая сумма */
+.m-sa { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 6px; }
+.m-sa__part {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 11px; border-radius: 14px;
+  background: #F6F9FC; border: 1px solid #E3EAF2;
+}
+.m-sa__txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.m-sa__part b { font-size: 13px; font-weight: 800; color: #13294B; line-height: 1.3; }
+.m-sa__part small { font-size: 11.5px; color: #5B6B82; line-height: 1.35; }
+.m-sa__part--total { background: linear-gradient(135deg, #EAF2FC, #F7FAFE); border-color: #CFE0F5; }
+.m-sa__part--total b { color: #1E5AA8; }
+.m-sa__ic { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; margin-bottom: 2px; color: #FFFFFF; }
+.m-sa__ic--prem { background: var(--seg-premium); }
+.m-sa__ic--inc { background: #E0A21A; }
+.m-sa__ic--total { background: #1E5AA8; }
+.m-sa__op { display: flex; align-items: center; color: #8CA0B8; }
+.m-when { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.m-when li { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: #3B4A60; line-height: 1.45; }
+.m-when .m-cov__ic { margin-top: -2px; }
+/* при гранте — четыре варианта */
+.m-block--grant { background: linear-gradient(180deg, #F4FAF0 0%, #FFFFFF 70%); border-color: #D8EDCB; }
+.m-grant { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.m-grant p {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px;
+  background: #FFFFFF; border: 1px solid #E1EFD8; font-size: 13px; font-weight: 700; color: #24364F; line-height: 1.35;
+}
+.m-grant__ic { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 10px; background: #E8F5E1; color: #3E8E2F; }
+/* кнопки «Вузы» / «Колледжи» — раскрывают список под собой */
+.m-edu-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.m-edu-btn {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; text-align: left;
+  border: 1px solid #D5DFEA; border-radius: 14px; background: #FFFFFF; color: #13294B;
+  font-family: inherit; cursor: pointer; transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.m-edu-btn:hover { border-color: #AFC4DC; background: #F8FBFE; }
+.m-edu-btn:focus-visible { outline: 2px solid #2E6DB4; outline-offset: 2px; }
+.m-edu-btn.on { border-color: #2E6DB4; background: #F2F7FD; box-shadow: 0 0 0 3px rgba(46, 109, 180, 0.12); }
+.m-edu-btn__ic { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: #E8F1FC; color: #1E5AA8; }
+.m-edu-btn--college .m-edu-btn__ic { background: #E8F5E1; color: #3E8E2F; }
+.m-edu-btn__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.m-edu-btn__text b { font-size: 14.5px; font-weight: 800; }
+.m-edu-btn__text small { font-size: 12px; color: #5B6B82; font-weight: 600; }
+.m-edu-btn__chev { flex: none; color: #6B7A90; transition: transform 0.2s ease; }
+.m-edu-btn.on .m-edu-btn__chev { transform: rotate(180deg); }
+.m-edu-list { margin-top: 2px; }
+
 /* Выплата и «по всему миру» — две плашки */
 .m-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .m-notes p {
@@ -237,5 +355,13 @@ p.m-card__text { font-size: 14px; color: #24364F; }
   .m-art { align-self: flex-start; width: 84px; height: 84px; }
   .m-cov li { font-size: 12.5px; }
   .m-notes { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .m-block { padding: 12px; }
+  /* взносы + доход = сумма — столбиком, знаки между частями */
+  .m-sa { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .m-sa__op { justify-content: center; }
+  .m-sa__part { flex-direction: row; align-items: center; gap: 10px; }
+  .m-sa__ic { margin: 0; }
+  .m-grant { grid-template-columns: minmax(0, 1fr); }
+  .m-edu-btn { padding: 8px 10px; }
 }
 </style>

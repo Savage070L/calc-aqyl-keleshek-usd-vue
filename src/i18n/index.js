@@ -47,6 +47,15 @@ export function useI18n() {
   /** Возраст: «18 лет» / «18 жас» (в казахском возраст — «жас», а не «жыл»). */
   const pluralAge = (n) => (DICTS[state.locale] || DICTS.ru).pluralAge(n);
 
+  /** Слово по числу: в словаре «вуз | вуза | вузов» — формы для 1 | 2–4 | 5+ (в казахском одинаковые). */
+  const tn = (path, n) => {
+    const f = String(t(path) ?? '').split('|').map((x) => x.trim());
+    if (f.length < 3) return f[0];
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return f[0];
+    return m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? f[1] : f[2];
+  };
+
   /** «12 лет 3 месяца» / «12 жыл 3 ай»; месяцы опускаются, если их 0. */
   const termText = (years, months) => {
     const y = pluralYears(years);
@@ -60,5 +69,5 @@ export function useI18n() {
 
   const dict = computed(() => DICTS[state.locale] || DICTS.ru);
 
-  return { t, tip, pluralYears, pluralMonths, pluralAge, termText, locale, dict };
+  return { t, tn, tip, pluralYears, pluralMonths, pluralAge, termText, locale, dict };
 }

@@ -21,6 +21,11 @@
  *      меняли у других.
  *      Лист, на который ушли только поля и низ рамки карточки (текст кончился на прошлом
  *      листе), не добавляется (02.12.2026).
+ *   7. Рисуется частями (03.12.2026): КП и расчёт — каждая часть отдельно и не больше нескольких
+ *      листов за раз. Холст браузера не может быть выше 32 767 px (а в Safari на iPhone — больше
+ *      ~16,7 млн px площади); с длинным графиком взносов листы одним холстом к нему подходили.
+ *   8. Приложение — перечни вузов и колледжей с логотипами, адресами и контактами (если на странице КП
+ *      стоит галочка) — в конце файла и не картинкой, а текстом: composables/pdfAppendix.js.
  *
  * ⚠️ html2canvas рисует <svg> плохо: без внешних CSS (цвета, толщины) и с ошибками масштаба.
  *    Поэтому в копии каждый <svg> заменён картинкой <img src="data:image/svg+xml…">
@@ -30,6 +35,9 @@
  */
 import { loadKpFonts, KP_FONT_FACES } from './kpFonts.js';
 import { refitText } from '../directives/fitText.js';
+import { loadEduLists } from './eduLists.js';
+import { appendixParts } from './eduAppendix.js';
+import { useI18n } from '../i18n/index.js';
 // html2canvas — отдельной сборкой (UMD): она загружается в саму рамку с копией (см. mountInFrame)
 import H2C_URL from 'html2canvas/dist/html2canvas.min.js?url';
 
@@ -184,6 +192,8 @@ function buildPrintableCopy(frame) {
     doc.appendChild(kp);
     copy.classList.add('pdf-break');
   }
+  // приложение (перечни вузов и колледжей) — в PDF текстом, не этой копией (п. 8)
+  copy.querySelector('.kp-appx')?.remove();
   doc.appendChild(copy);
   return doc;
 }
@@ -366,6 +376,55 @@ function paginate(root) {
   }
 }
 
+// Предел холста (см. п. 7): сторона — 32 767 px в Chrome и Firefox; площадь — ~16,7 млн px в Safari на
+// iPhone и iPad. Для остальных — 40 млн px (6 листов за раз): больше — лишняя память, меньше — дольше.
+const IOS = typeof navigator !== 'undefined'
+  && (/iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+const MAX_SIDE = 32000;
+const MAX_AREA = IOS ? 16e6 : 40e6;
+
+/** Части файла, каждая с нового листа: КП, расчёт (.pdf-break). */
+function segmentsOf(root) {
+  const breaks = Array.from(root.querySelectorAll('.pdf-break'));
+  const first = root.firstElementChild;
+  return first && !breaks.includes(first) ? [first, ...breaks] : breaks;
+}
+
+/**
+ * Листы файла по порядку — каждая часть рисуется отдельно (html2canvas разбирает только её), длинная —
+ * по нескольку листов за раз. onPage(canvas, y, h): лист — полоса холста от y высотой h.
+ * Лист, на который ушли только поля и низ рамки (текст кончился раньше), не добавляется.
+ */
+async function renderSheets({ root, win, html2canvas }, scale, onPage) {
+  const pagePx = Math.floor(PAGE_H * scale);
+  const width = Math.round(PAGE_W * scale);
+  const perCall = Math.max(1, Math.floor(Math.min(MAX_SIDE, MAX_AREA / width) / pagePx));
+  const top0 = root.getBoundingClientRect().top;
+  const segs = segmentsOf(root);
+  const tops = segs.map((el) => el.getBoundingClientRect().top - top0);
+  const rootH = root.getBoundingClientRect().height;
+  for (let s = 0; s < segs.length; s++) {
+    const el = segs[s];
+    const height = (s + 1 < segs.length ? tops[s + 1] : rootH) - tops[s];
+    let pages = Math.max(1, Math.ceil((height * scale - 4) / pagePx));     // хвост в пару px — не лист
+    const lastText = contentBottom(el);
+    if (lastText > 0) while (pages > 1 && lastText * scale <= (pages - 1) * pagePx + 1) pages--;
+    for (let p0 = 0; p0 < pages; p0 += perCall) {
+      const n = Math.min(perCall, pages - p0);
+      const canvas = await withExactBaseline(win, () => html2canvas(el, {
+        scale, backgroundColor: '#FFFFFF', logging: false, useCORS: true,
+        x: 0, y: p0 * PAGE_H, width: PAGE_W, height: n * PAGE_H,
+        windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H), onclone: waitCloneFonts,
+      }));
+      for (let i = 0; i < n; i++) {
+        const h = Math.min(pagePx, canvas.height - i * pagePx);
+        if (h > 0) onPage(canvas, i * pagePx, h);
+      }
+      canvas.width = 0;                                      // освободить память холста
+    }
+  }
+}
+
 /**
  * Предпросмотр на странице КП (02.12.2026, заказчик: «показывай КП полностью»): листы РАСЧЁТА
  * ровно как в PDF — та же копия, iframe 1000 px, те же разрывы, — картинками. КП над ними —
@@ -380,33 +439,25 @@ export async function renderCalcPages(frame, { scale = 2 } = {}) {
   await loadKpFonts();
   const doc = buildPrintableCopy(frame);
   doc.querySelector('.kp')?.remove();
-  const { iframe, root, win, html2canvas } = await mountInFrame(doc);
+  const mounted = await mountInFrame(doc);
   try {
-    paginate(root);
-    const lastText = contentBottom(root);
-    const canvas = await withExactBaseline(win, () => html2canvas(root, {
-      scale, backgroundColor: '#FFFFFF', logging: false, useCORS: true,
-      windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H), onclone: waitCloneFonts,
-    }));
+    paginate(mounted.root);
     const pagePx = Math.floor(PAGE_H * scale);
-    let pages = Math.max(1, Math.ceil((canvas.height - 4) / pagePx));
-    if (lastText > 0) while (pages > 1 && lastText * scale <= (pages - 1) * pagePx + 1) pages--;
     const page = document.createElement('canvas');
-    page.width = canvas.width;
+    page.width = Math.round(PAGE_W * scale);
     page.height = pagePx;                                     // лист — всегда полной высоты, как в PDF
     const ctx = page.getContext('2d');
     const out = [];
-    for (let i = 0; i < pages; i++) {
+    await renderSheets(mounted, scale, (canvas, y, h) => {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, page.width, pagePx);
-      const h = Math.min(pagePx, canvas.height - i * pagePx);
-      if (h > 0) ctx.drawImage(canvas, 0, i * pagePx, canvas.width, h, 0, 0, canvas.width, h);
+      ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
       out.push(page.toDataURL('image/jpeg', 0.92));
-    }
-    canvas.width = 0; page.width = 0;                        // освободить память холстов
+    });
+    page.width = 0;                                           // освободить память холста
     return out;
   } finally {
-    iframe.remove();
+    mounted.iframe.remove();
   }
 }
 
@@ -416,38 +467,44 @@ export async function renderCalcPages(frame, { scale = 2 } = {}) {
  */
 export async function downloadPdf(frame, { filename }) {
   const { jsPDF } = await import('jspdf');
+  // приложение — если оно на странице (KpEduAppendix: страница КП открыта, галочка стоит)
+  const appendix = frame.querySelector('.kp-appx')
+    ? Promise.all([import('./pdfAppendix.js'), loadEduLists()]) : null;
+  appendix?.catch(() => {});                                  // ошибку покажет await ниже, не «необработанной»
   // холст рисует шрифтом основной страницы — он должен быть загружен; картинки КП — тоже
   await Promise.all([
     loadKpFonts(),
     ...Array.from(frame.querySelectorAll('.kp img')).map((img) => (img.decode ? img.decode().catch(() => {}) : null)),
   ]);
-  const { iframe, root, win, html2canvas } = await mountInFrame(buildPrintableCopy(frame));
+  const mounted = await mountInFrame(buildPrintableCopy(frame));
   try {
-    paginate(root);
-    const lastText = contentBottom(root);
-    const canvas = await withExactBaseline(win, () => html2canvas(root, {
-      scale: SCALE, backgroundColor: '#FFFFFF', logging: false, useCORS: true,
-      windowWidth: PAGE_W, windowHeight: Math.ceil(PAGE_H), onclone: waitCloneFonts,
-    }));
+    paginate(mounted.root);
     const pdf = new jsPDF({ unit: 'pt', format: [PDF_W, PDF_H], orientation: 'portrait', compress: true });
     const page = document.createElement('canvas');
-    page.width = canvas.width;
-    let pages = Math.max(1, Math.ceil((canvas.height - 4) / PAGE_PX));     // хвост в пару px — не лист
-    // последний лист без текста (одни поля и низ карточки) — тоже не лист
-    if (lastText > 0) while (pages > 1 && lastText * SCALE <= (pages - 1) * PAGE_PX + 1) pages--;
-    for (let i = 0; i < pages; i++) {
-      const h = Math.min(PAGE_PX, canvas.height - i * PAGE_PX);
+    page.width = Math.round(PAGE_W * SCALE);
+    let n = 0;
+    await renderSheets(mounted, SCALE, (canvas, y, h) => {
       page.height = h;
       const ctx = page.getContext('2d');
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, page.width, h);
-      ctx.drawImage(canvas, 0, i * PAGE_PX, canvas.width, h, 0, 0, canvas.width, h);
-      if (i > 0) pdf.addPage([PDF_W, PDF_H], 'portrait');
+      ctx.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+      if (n++ > 0) pdf.addPage([PDF_W, PDF_H], 'portrait');
       pdf.addImage(page.toDataURL('image/jpeg', 0.92), 'JPEG', MARGIN * PT, MARGIN * PT, INNER_W, h * INNER_W / canvas.width);
+    });
+    page.width = 0;                                           // освободить память холста
+    if (appendix) {
+      const [{ drawEduAppendix }, lists] = await appendix;
+      const i18n = useI18n();
+      await drawEduAppendix(pdf, appendixParts(lists, i18n), {
+        pageH: PAGE_H, margin: MARGIN, pt: PT, pageSize: [PDF_W, PDF_H],
+        crumb: i18n.t('kp.appendixEyebrow'), note: i18n.t('kp.appendixNote'),
+        cols: ['edu.name', 'edu.address', 'edu.contacts', 'edu.site'].map((k) => i18n.t(k)),
+        cont: i18n.t('kp.appendixCont'),
+      });
     }
-    canvas.width = 0; page.width = 0;                        // освободить память холстов
     pdf.save(filename);
   } finally {
-    iframe.remove();
+    mounted.iframe.remove();
   }
 }

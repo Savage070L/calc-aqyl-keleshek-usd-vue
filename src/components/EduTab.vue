@@ -7,8 +7,8 @@
        02.12.2026: логотипы и НОВЫЕ контакты с vipusknik.kz / univision.kz — добавлены к данным PDF,
        а не вместо них (tools/edu/README.md). Поиск — и по сокращениям / нынешним названиям
        (КБТУ, KBTU, СДУ, SDU, Satbayev University…) и латиницей. -->
-  <section class="card edu" :class="`edu--${kind}`">
-    <h3 class="card-title">
+  <section class="card edu" :class="[`edu--${kind}`, { 'edu--bare': bare }]">
+    <h3 v-if="!bare" class="card-title">
       <span class="ct-ico"><Icon :name="kind === 'vuz' ? 'cap' : 'briefcase'" :size="18" /></span>
       {{ t(`edu.${kind}Title`) }} <InfoTooltip v-bind="tip(kind)" />
     </h3>
@@ -101,9 +101,12 @@ import { ref, computed, onMounted } from 'vue';
 import Icon from './Icon.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import { useI18n } from '../i18n/index.js';
+import { loadEduList } from '../composables/eduLists.js';
+import { soft, softAddr, siteOf, telOf, akaShort } from '../composables/eduFormat.js';
 
 const props = defineProps({
   kind: { type: String, required: true },   // 'vuz' | 'college'
+  bare: { type: Boolean, default: false },   // в окне «О продукте»: без своей карточки и заголовка
 });
 const { t, tip } = useI18n();
 
@@ -120,27 +123,13 @@ const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з
   о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '',
   э: 'e', ю: 'yu', я: 'ya' };
 const translit = (s) => s.replace(/[а-я]/g, (ch) => LAT[ch] ?? ch);
-// Почта и сайт переносятся только по «.», «/» и перед «@»: «farabi.|university», «Burkitbayev|@kaznu.kz»;
-// короткий хвост (.kz, .edu, .ru) от имени не отрывается
-const soft = (s) => s.replace(/\.(?=[^./@]{4,}|[^./@]*\.)/g, '.\n').replace(/\//g, '/\n').replace(/@/g, '\n@').split('\n').filter(Boolean);
-// В PDF бывают адреса без пробелов: «г.Кандыагаш,ул.Интернациональная» — перенос после «,» и «.» (не внутри чисел)
-const softAddr = (s) => s.replace(/([,.;])(?=[^\s\d,.;])/g, '$1\n').split('\n');
-// В подписи — только домен («tarsu.kz»), ссылка — как в источнике
-const siteOf = (s) => ({
-  href: /^https?:\/\//i.test(s) ? s : `https://${s}`,
-  text: s.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[/?#]/)[0],
-});
-// Ссылка tel: — первый номер строки: «8 (727) 320 00 00 (вн.2010)» → 87273200000, «… 6 57 65, 6 59 73» → первый
-const telOf = (p) => {
-  const d = p.split(',')[0].replace(/\(вн.*$/i, '').replace(/[^\d+]/g, '');
-  return d.startsWith('+') ? d.slice(0, 12) : d.slice(0, 11);
-};
+// переносы почты, сайта и адреса, подпись сайта, tel:, сокращения — общие с приложением к КП (composables/eduFormat.js)
 
 // Списки — отдельными файлами: грузятся, только когда вкладку открыли
 const list = ref([]);
 onMounted(async () => {
-  const mod = props.kind === 'vuz' ? await import('../data/edu-vuz.json') : await import('../data/edu-college.json');
-  list.value = mod.default.map((x) => {
+  const data = await loadEduList(props.kind);   // общий загрузчик: те же списки — в «О продукте» и приложении к КП
+  list.value = data.map((x) => {
     const aka = x.aka || [];
     // akaSearch (то, что уже есть в названии, сокращения по первым буквам) и казахские названия — только для поиска
     const nameText = norm(`${x.name} ${aka.join(' ')} ${(x.akaSearch || []).join(' ')} ${(x.namesKk || []).join(' ')}`);
@@ -153,7 +142,7 @@ onMounted(async () => {
       allEmails: [...x.emails, ...(x.webEmails || [])],
       sites: [x.site, ...(x.webSites || [])].filter(Boolean).map(siteOf),
       // под названием — сокращения и короткие нынешние названия (до трёх), которых нет в самом названии
-      akaShort: aka.filter((a) => a.length <= 24).slice(0, 3).join(' · '),
+      akaShort: akaShort(x),
       // пробел впереди — чтобы искать с начала слова
       hayName: ` ${nameText} ${translit(nameText)}`,
       hayRest: ` ${restText} ${translit(restText)}`,
@@ -247,6 +236,11 @@ const shown = computed(() => {
 .card-title { display: flex; align-items: center; gap: 10px; font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); margin-bottom: calc(9px + 3 * var(--tall)); }
 .ct-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--blue-soft); color: var(--blue); }
 .edu--college .ct-ico { background: var(--green-soft); color: var(--green); }
+/* в окне «О продукте» (InfoModal): рамка и заголовок — у окна; таблица — ниже окна браузера */
+.edu--bare { padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.edu--bare .edu-wrap { max-height: min(62vh, 560px); }
+/* клиенту номер строки и соглашение «Финансового центра» не нужны — место названию и адресу */
+.edu--bare .edu-table .c-n, .edu--bare .edu-table .c-agr { display: none; }
 
 .edu-search {
   display: flex; align-items: center; gap: 8px; height: calc(38px + 4 * var(--tall)); padding: 0 10px 0 12px; margin-bottom: 8px;

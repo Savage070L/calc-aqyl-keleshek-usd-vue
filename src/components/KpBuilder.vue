@@ -80,6 +80,16 @@
             </figure>
           </div>
         </section>
+
+        <!-- 4. Приложение — перечни вузов и колледжей в конце PDF (03.12.2026); по умолчанию прикладываются -->
+        <section class="kpb-card">
+          <h3><span class="kpb-num">4</span>{{ t('kpb.appendix') }}</h3>
+          <label class="kpb-check">
+            <input v-model="kpInfo.eduList" type="checkbox">
+            <span class="kpb-check__box"><Icon name="check" :size="16" :stroke="3" /></span>
+            <span class="kpb-check__text"><b>{{ t('kpb.eduList') }}</b><small>{{ eduHint }}</small></span>
+          </label>
+        </section>
       </form>
 
       <!-- Предпросмотр — весь PDF (02.12.2026: «показывай КП полностью»): сверху тот же KpDocument,
@@ -89,7 +99,7 @@
         <p class="kpb-preview__bar">{{ t('kpb.preview') }}</p>
         <div ref="stage" class="kpb-stage">
           <div class="kpb-paper" :style="{ zoom: scale }">
-            <KpDocument :result="result" preview />
+            <KpDocument :result="result" preview :appendix="kpInfo.eduList" />
           </div>
           <p class="kpb-after">{{ t('kpb.afterKp') }}</p>
           <p v-if="calcState === 'loading'" class="kpb-wait">
@@ -98,6 +108,13 @@
           <div v-if="calcPages.length" class="kpb-sheets" :style="{ zoom: scale }">
             <img v-for="(src, i) in calcPages" :key="i" :src="src" class="kpb-sheet" alt="" />
           </div>
+          <!-- приложение — тот же компонент, что уходит в PDF (живой, как КП сверху) -->
+          <template v-if="kpInfo.eduList">
+            <p class="kpb-after">{{ t('kpb.afterCalc') }}</p>
+            <div class="kpb-paper" :style="{ zoom: scale }">
+              <KpEduAppendix preview />
+            </div>
+          </template>
         </div>
       </section>
     </div>
@@ -105,9 +122,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import Icon from './Icon.vue';
 import KpDocument from './KpDocument.vue';
+import KpEduAppendix from './KpEduAppendix.vue';
+import eduCounts from '../data/edu-counts.json';
 import { useI18n } from '../i18n/index.js';
 import { getProductConfig } from '../core/api.js';
 import { kpInfo, kpQrWa, kpQrProduct } from '../composables/kpInfo.js';
@@ -120,8 +139,13 @@ const props = defineProps({
 });
 defineEmits(['close', 'pdf', 'print']);
 
-const { t } = useI18n();
+const { t, tn } = useI18n();
 const cfg = getProductConfig();
+// «126 вузов и 582 колледжа — партнёры программы, по городам. В конце PDF.»
+const eduHint = computed(() => t('kpb.eduListHint', {
+  vuz: `${eduCounts.vuz} ${tn('kp.eduVuz', eduCounts.vuz)}`,
+  college: `${eduCounts.college} ${tn('kp.eduCollege', eduCounts.college)}`,
+}));
 
 // Лист КП свёрстан на 1000 px — в колонке предпросмотра он уменьшается под её ширину
 const DOC_W = 1000;
@@ -253,6 +277,19 @@ html.kpb-open, html.kpb-open body { overflow: hidden; }
   color: var(--muted); font-size: 12px; text-align: center; line-height: 1.35;
 }
 .kpb-qrs figcaption { color: var(--ink-2); font-size: 12.5px; font-weight: 700; text-align: center; }
+/* галочка «Перечень вузов и колледжей» */
+.kpb-check { position: relative; display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.kpb-check input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.kpb-check__box {
+  display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; margin-top: 1px;
+  border: 1.5px solid var(--line-strong); border-radius: 7px; background: #FFFFFF; color: transparent;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.kpb-check input:checked + .kpb-check__box { background: var(--green); border-color: var(--green); color: #FFFFFF; }
+.kpb-check input:focus-visible + .kpb-check__box { outline: 2px solid var(--blue-2); outline-offset: 2px; }
+.kpb-check__text { display: flex; flex-direction: column; gap: 2px; }
+.kpb-check__text b { color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.35; }
+.kpb-check__text small { color: var(--muted); font-size: 12px; line-height: 1.4; }
 
 .kpb-preview { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
 .kpb-preview__bar { color: var(--ink-2); font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 0 4px; }
@@ -279,6 +316,9 @@ html.kpb-open, html.kpb-open body { overflow: hidden; }
 /* Узкий экран: всё одной колонкой, прокручивается вся страница */
 @media (max-width: 900px) {
   .kpb-body { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+  /* ряды — по содержимому: с min-height: 0 (для колонок на компьютере) сетка делила высоту экрана
+     пополам, и форма наезжала на предпросмотр (03.12.2026) */
+  .kpb-form, .kpb-preview { min-height: auto; }
   .kpb-form { overflow: visible; }
   .kpb-stage { overflow: visible; flex: none; }
   .kpb-title span { display: none; }
