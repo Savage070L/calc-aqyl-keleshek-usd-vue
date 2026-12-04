@@ -1,9 +1,12 @@
 <template>
   <div ref="frameRef" class="app-frame" :class="{ 'with-currency-row': hasCurrencyRow }">
     <!-- Коммерческое предложение: на экране скрыто, в PDF и при печати — первые страницы -->
-    <KpDocument v-if="shownResult" :result="shownResult" :appendix="kpOpen && kpInfo.eduList" />
+    <KpDocument v-if="shownResult" :result="shownResult" :appendix="kpOpen && kpEduKinds.length > 0" />
     <!-- Полоса с названием — только в PDF и при печати; на экране шапки нет (02.12.2026) -->
     <AppHeader />
+    <!-- Листы расчёта в PDF и при печати (04.12.2026, макет пользователя): справа за шапкой, оговоркой и суммами —
+         фото «Выпускной набор на фоне университета»; на экране скрыто (src/styles/pdf-calc.css) -->
+    <img class="calc-photo pdf-only" :src="calcPhoto" alt="" width="430" height="291">
     <!-- Дисклеймер «расчёт предварительный» — обязателен (как в Senim/Invest). Шапки на экране нет,
          поэтому он — первый элемент страницы: плашка со скруглёнными углами вровень с колонками -->
     <p class="disclaimer" role="note"><Icon name="info" :size="16" :stroke="2" class="disc-ic" /><span>{{ t('preliminaryNote') }}</span></p>
@@ -19,7 +22,7 @@
         </div>
 
         <!-- Карточка продукта: название, баннер «что входит» (сворачивается) и кнопки «О продукте» /
-             «Скачать в PDF». 02.12.2026 по просьбе заказчика кнопки перенесены сюда из плавающей
+             «Сформировать КП» (до 04.12.2026 — «Скачать в PDF»). 02.12.2026 по просьбе заказчика кнопки перенесены сюда из плавающей
              панели справа снизу, а заголовок «Что входит в программу» заменён названием продукта.
              Кнопки видны и при свёрнутом баннере. -->
         <div class="panel program">
@@ -37,7 +40,7 @@
             <button type="button" class="pa-btn primary" :disabled="!shownResult || pdfBusy"
                     :aria-busy="pdfBusy ? 'true' : 'false'" @click="kpOpen = true">
               <Icon v-if="pdfBusy" name="refresh" :size="18" :stroke="2" class="spin" />
-              <Icon v-else name="download" :size="18" :stroke="2" />
+              <Icon v-else name="file" :size="18" :stroke="2" />
               <span>{{ pdfBusy ? t('header.pdfBusy') : t('header.pdf') }}</span>
             </button>
           </div>
@@ -54,25 +57,28 @@
         <HeroCards :result="shownResult" />
 
         <template v-if="shownResult">
-          <nav ref="tabsRef" class="tabs" role="tablist" :aria-label="t('tabs.label')" @scroll.passive="updateTabsBar">
+          <nav ref="tabsRef" class="tabs" role="tablist" :aria-label="t('tabs.label')" @scroll.passive="updateTabsBar" @wheel="onTabsWheel">
             <button v-for="tb in TABS" :key="tb.key" type="button" role="tab"
                     :aria-selected="tab === tb.key" class="tab" :class="{ on: tab === tb.key }"
                     @click="tab = tb.key">
               <Icon :name="tb.icon" :size="20" /> <span>{{ t(`tabs.${tb.key}`) }}</span>
             </button>
           </nav>
-          <!-- Телефон: вкладки не помещаются и листаются вбок — под ними полоса прокрутки, видно,
-               что дальше есть ещё (просьба заказчика 02.12.2026). Своя, а не системная: на iPhone
-               системная видна только во время прокрутки. Только когда вкладки не помещаются. -->
-          <div v-if="tabsBar.show" class="tabs-bar" aria-hidden="true">
-            <span class="tabs-thumb" :style="{ width: `${tabsBar.w}%`, left: `${tabsBar.x}%` }"></span>
+          <!-- Вкладки не помещаются (телефон, узкое окно) — под ними полоса прокрутки: видно, что дальше есть
+               ещё (просьба заказчика 02.12.2026). Своя, а не системная: на iPhone и Mac системная видна только во
+               время прокрутки, а эта — всегда, пока вкладки не помещаются. 04.12.2026, пользователь: «не могу
+               скроллить мышкой, когда нажимаю на ползунок» — бегунок тянется мышкой или пальцем, нажатие на дорожку
+               прокручивает к этому месту; колесо мыши над вкладками листает их вбок. -->
+          <div v-if="tabsBar.show" ref="barRef" class="tabs-bar" :class="{ drag: barDrag }" aria-hidden="true" @pointerdown="onBarDown">
+            <span class="tabs-track"><span class="tabs-thumb" :style="{ width: `${tabsBar.w}%`, left: `${tabsBar.x}%` }"></span></span>
           </div>
           <!-- v-show, а не v-if: при печати показываются ВСЕ вкладки -->
           <div :key="recalcKey" class="panels">
-            <div v-show="tab === 'overview'" class="tab-panel" role="tabpanel"><OverviewTab :result="shownResult" /></div>
-            <div v-show="tab === 'schedule'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="schedule" /></div>
-            <div v-show="tab === 'surrender'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="surrender" /></div>
-            <div v-show="tab === 'payments'" class="tab-panel" role="tabpanel"><TableTab :result="shownResult" kind="payments" /></div>
+            <!-- data-kp — блоки листов расчёта для конструктора КП (exportPdf.js, CALC_BLOCKS; печать — kp-off-*) -->
+            <div v-show="tab === 'overview'" class="tab-panel" role="tabpanel" data-kp="overview"><OverviewTab :result="shownResult" /></div>
+            <div v-show="tab === 'schedule'" class="tab-panel" role="tabpanel" data-kp="cSchedule"><TableTab :result="shownResult" kind="schedule" /></div>
+            <div v-show="tab === 'surrender'" class="tab-panel" role="tabpanel" data-kp="cSurrender"><TableTab :result="shownResult" kind="surrender" /></div>
+            <div v-show="tab === 'payments'" class="tab-panel" role="tabpanel" data-kp="cPayments"><TableTab :result="shownResult" kind="payments" /></div>
             <!-- Вузы и колледжи — справочник, не расчёт: в PDF и при печати не идут (--noprint);
                  v-if — списки (≈ 700 строк) грузятся, только когда вкладку открыли -->
             <div v-if="tab === 'vuz'" class="tab-panel tab-panel--noprint" role="tabpanel"><EduTab kind="vuz" /></div>
@@ -102,13 +108,13 @@
     </div>
 
     <!-- Приложение к КП — перечни вузов и колледжей: в PDF и печати после расчёта (на экране скрыто).
-         Только пока открыта страница КП и стоит галочка «Перечень вузов и колледжей». -->
-    <KpEduAppendix v-if="kpOpen && shownResult && kpInfo.eduList" />
+         Только пока открыта страница КП, и только отмеченные там галочками «Вузы» / «Колледжи». -->
+    <KpEduAppendix v-if="kpOpen && shownResult && kpEduKinds.length" :kinds="kpEduKinds" />
 
     <InfoModal :open="infoOpen" @close="infoOpen = false" />
 
     <!-- Страница «Коммерческое предложение» — вне рамки калькулятора (в копию для PDF не попадает).
-         Открывается кнопкой «Скачать в PDF» в карточке продукта; файл — уже оттуда. -->
+         Открывается кнопкой «Сформировать КП» в карточке продукта; файл — уже оттуда. -->
     <Teleport to="body">
       <KpBuilder v-if="kpOpen && shownResult" :result="shownResult" :busy="pdfBusy" :frame="frameRef"
                  @close="kpOpen = false" @pdf="doPdf" @print="doPrint" />
@@ -122,6 +128,7 @@ import { useInsuranceCalc } from '../composables/useInsuranceCalc.js';
 import { useCurrencyRate } from '../composables/useCurrencyRate.js';
 import { downloadPdf } from '../composables/exportPdf.js';
 import AppHeader from './AppHeader.vue';
+import calcPhoto from '../assets/kp/pdf-calc-hero.jpg';   // за верхом листов расчёта в PDF
 import InputForm from './InputForm.vue';
 import ProgramCard from './ProgramCard.vue';
 import HeroCards from './HeroCards.vue';
@@ -131,7 +138,7 @@ import EduTab from './EduTab.vue';
 import InfoModal from './InfoModal.vue';
 import KpDocument from './KpDocument.vue';
 import KpEduAppendix from './KpEduAppendix.vue';
-import { kpInfo } from '../composables/kpInfo.js';
+import { kpEduKinds, kpCalcOff } from '../composables/kpInfo.js';
 import { loadEduLists } from '../composables/eduLists.js';
 import KpBuilder from './KpBuilder.vue';
 import Icon from './Icon.vue';
@@ -174,6 +181,57 @@ function updateTabsBar() {
   const w = (cw / sw) * 100;
   const k = Math.min(Math.max(el.scrollLeft / (sw - cw), 0), 1);
   tabsBar.value = { show: true, w, x: k * (100 - w) };
+}
+// Полоса прокрутки вкладок — тянется мышкой или пальцем (pointer events), нажатие на дорожку — бегунок
+// встаёт серединой под указатель, дальше его можно тянуть, не отпуская
+const barRef = ref(null);
+const barDrag = ref(false);
+let drag = null;
+function onBarDown(e) {
+  const el = tabsRef.value, bar = barRef.value;
+  if (!el || !bar || e.button > 0) return;
+  const max = el.scrollWidth - el.clientWidth;
+  const r = bar.getBoundingClientRect();
+  const thumbW = r.width * el.clientWidth / el.scrollWidth;
+  if (max <= 0 || r.width - thumbW <= 0) return;
+  const thumbX = r.left + (r.width - thumbW) * (el.scrollLeft / max);
+  if (e.clientX < thumbX || e.clientX > thumbX + thumbW) {
+    const k = (e.clientX - r.left - thumbW / 2) / (r.width - thumbW);
+    el.scrollLeft = Math.min(Math.max(k, 0), 1) * max;
+  }
+  drag = { id: e.pointerId, x: e.clientX, left: el.scrollLeft, k: max / (r.width - thumbW) };
+  barDrag.value = true;
+  try { bar.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
+  bar.addEventListener('pointermove', onBarMove);
+  bar.addEventListener('pointerup', onBarUp);
+  bar.addEventListener('pointercancel', onBarUp);
+  e.preventDefault();
+}
+function onBarMove(e) {
+  if (!drag || e.pointerId !== drag.id || !tabsRef.value) return;
+  tabsRef.value.scrollLeft = drag.left + (e.clientX - drag.x) * drag.k;
+}
+function onBarUp() {
+  const bar = barRef.value;
+  if (bar) {
+    bar.removeEventListener('pointermove', onBarMove);
+    bar.removeEventListener('pointerup', onBarUp);
+    bar.removeEventListener('pointercancel', onBarUp);
+    if (drag) { try { bar.releasePointerCapture(drag.id); } catch { /* уже отпущен */ } }
+  }
+  drag = null;
+  barDrag.value = false;
+}
+// Колесо мыши над вкладками (когда они не помещаются) листает их вбок; у края — прокручивается страница.
+// Горизонтальную прокрутку тачпада браузер делает сам.
+function onTabsWheel(e) {
+  const el = tabsRef.value;
+  if (!el || !tabsBar.value.show || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  const max = el.scrollWidth - el.clientWidth;
+  const next = Math.min(Math.max(el.scrollLeft + e.deltaY, 0), max);
+  if (Math.abs(next - el.scrollLeft) < 1) return;
+  el.scrollLeft = next;
+  e.preventDefault();
 }
 let tabsRo = null;
 watch(tabsRef, (el) => {
@@ -320,7 +378,7 @@ watch(shownResult, (r) => {
   });
 });
 
-// «Скачать в PDF»: копия калькулятора «как при печати» → файл (composables/exportPdf.js).
+// «Скачать PDF» на странице КП: копия калькулятора «как при печати» → файл (composables/exportPdf.js).
 // Печать через браузер (Ctrl+P) по-прежнему работает — стили @media print на месте.
 const frameRef = ref(null);
 const pdfBusy = ref(false);
@@ -330,7 +388,7 @@ const kpOpen = ref(false);   // страница «Коммерческое пр
 // Перечни вузов и колледжей (приложение) грузятся при открытии страницы КП — дождаться их на странице,
 // а для печати — и логотипов организаций в приложении
 async function appendixReady() {
-  if (!kpInfo.eduList) return;
+  if (!kpEduKinds.value.length) return;
   await loadEduLists().catch(() => {});
   await nextTick();
   await Promise.all(Array.from(document.querySelectorAll('.kp-appx img'))
@@ -338,14 +396,26 @@ async function appendixReady() {
 }
 async function doPrint() {
   await appendixReady();
-  window.print();
+  // листы расчёта — в оформлении PDF (src/styles/pdf-calc.css), как в файле; после печати — снова экранное.
+  // Конструктор КП: выключенные блоки расчёта — классы kp-off-* (там же, @media print)
+  const off = kpCalcOff.value;
+  const classes = ['pdf-calc', ...off.map((k) => `kp-off-${k}`)];
+  if (['cStructure', 'cChart', 'cCoverage'].every((k) => off.includes(k))) classes.push('kp-off-overview');
+  if (off.length === 7) classes.push('kp-off-calc');
+  const frame = frameRef.value;
+  frame?.classList.add(...classes);
+  try { window.print(); } finally { frame?.classList.remove(...classes); }
 }
 async function doPdf() {
   if (!shownResult.value || pdfBusy.value) return;
   pdfBusy.value = true;
   try {
     await appendixReady();
-    await downloadPdf(frameRef.value, { filename: `${getProductConfig().productCode}-${shownResult.value.calcDate}.pdf` });
+    await downloadPdf(frameRef.value, {
+      filename: `${getProductConfig().productCode}-${shownResult.value.calcDate}.pdf`,
+      eduKinds: kpEduKinds.value,   // перечни вузов / колледжей — галочки на странице КП
+      calcOff: kpCalcOff.value,     // выключенные блоки листов расчёта — конструктор КП
+    });
   } catch (e) {
     console.error('PDF:', e);
   } finally {
@@ -417,7 +487,7 @@ async function doPdf() {
 .program-toggle span { flex: 1; }
 .chev { color: var(--ink-2); transition: transform 0.2s ease; }
 .chev.up { transform: rotate(180deg); }
-/* «О продукте» и «Скачать в PDF» — под баннером, две кнопки на всю ширину карточки */
+/* «О продукте» и «Сформировать КП» — под баннером, две кнопки на всю ширину карточки */
 .program-actions {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(8px + 2 * var(--tall));
   margin-top: calc(10px + 2 * var(--tall));
@@ -465,12 +535,16 @@ async function doPdf() {
 }
 .tab:hover:not(.on) { border-color: #C9D6E5; }
 .tab.on { background: var(--navy); border-color: var(--navy); color: #FFFFFF; box-shadow: 0 6px 16px rgba(31, 59, 92, 0.25); }
-/* полоса прокрутки вкладок: светлая дорожка, тёмный бегунок (как выбранная вкладка) */
+/* полоса прокрутки вкладок: светлая дорожка, тёмный бегунок (как выбранная вкладка). Высота для нажатия — 16 px
+   (сама полоса 6 px, под курсором — 8 px): тонкую мышкой не поймать */
 .tabs-bar {
-  position: relative; height: 4px; margin: -6px 2px -2px;
-  border-radius: 999px; background: #DCE4EE; overflow: hidden;
+  position: relative; height: 16px; margin: calc(-10px - 4 * var(--tall)) 2px -6px; padding: 5px 0;
+  cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
 }
-.tabs-thumb { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--navy); }
+.tabs-track { position: relative; display: block; height: 6px; border-radius: 999px; background: #DCE4EE; transition: height 0.12s ease, margin 0.12s ease; }
+.tabs-bar:hover .tabs-track, .tabs-bar.drag .tabs-track { height: 8px; margin-top: -1px; }
+.tabs-thumb { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--navy); cursor: grab; }
+.tabs-bar.drag, .tabs-bar.drag .tabs-thumb { cursor: grabbing; }
 .panels { min-width: 0; }
 .tab-panel { min-width: 0; }
 
@@ -562,6 +636,15 @@ async function doPdf() {
   /* у формы рамка уже: пары полей стоят в одну строку (InputForm.vue) */
   .left > .panel:first-child { padding: 8px; }
   .calc-btn { min-width: 0; width: 100%; }
+  /* «О продукте» | «Сформировать КП» (04.12.2026): на телефоне колонки — по длине надписей, поля кнопок
+     уже — на 375 px обе надписи целиком (поровну «Сформировать КП» обрезалась до «Сформиров…») */
+  .program-actions { grid-template-columns: minmax(0, auto) minmax(0, auto); }
+  .pa-btn { gap: 6px; padding: 0 10px; }
+}
+/* совсем узкий телефон (320 px): без значков и чуть мельче — «КП қалыптастыру» иначе не помещается */
+@media (max-width: 359px) {
+  .pa-btn { padding: 0 8px; font-size: 13px; }
+  .pa-btn .ico { display: none; }
 }
 
 /* ── Печать: итоги и ВСЕ вкладки, без формы и навигации ── */

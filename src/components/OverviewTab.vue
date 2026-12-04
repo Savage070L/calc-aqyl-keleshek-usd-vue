@@ -4,9 +4,13 @@
          По макету заказчика (01.12.2026): полоса с долями, три карточки (взносы, государство,
          компания) — сумма, доля и КАК она получилась, внизу «Итого». -->
     <section class="card structure">
+      <!-- заголовок — как на листе расчёта в PDF (04.12.2026, макет; на экране — с того же дня): значок в кружке,
+           под названием — пояснение -->
       <h3 class="card-title">
-        <span class="ct-ico green"><Icon name="refresh" :size="18" /></span>
-        {{ t('results.structureTitle') }} <InfoTooltip v-bind="structureTip" />
+        <span class="ct-ico"><Icon name="layers" :size="26" :stroke="1.8" /></span>
+        <!-- пояснение — только в PDF (04.12.2026, пользователь: на экране «убери текст «Формирование средств…»») -->
+        <span class="ct-text">{{ t('results.structureTitle') }}<small class="pdf-only">{{ t('results.structureSub') }}</small></span>
+        <InfoTooltip v-bind="structureTip" />
       </h3>
       <!-- Проценты — внутри полосы; у узкого сегмента подпись не помещается и остаётся в подсказке. -->
       <div class="bar" role="img" :aria-label="barLabel">
@@ -130,25 +134,28 @@
       <AccumulationChart :result="result" />
     </section>
 
-    <!-- ── Страховая защита: разбивка взноса ('Данные страхователя'!F41/F43) ── -->
+    <!-- ── Страховая защита: разбивка взноса ('Данные страхователя'!F41/F43) ──
+         04.12.2026: две карточки, как на листе расчёта в PDF (макет пользователя), — и на экране вместо таблицы -->
     <section class="card coverage">
       <h3 class="card-title">
-        <span class="ct-ico green"><Icon name="shield" :size="18" /></span>
-        {{ t('results.coverageTitle') }}
+        <span class="ct-ico ct-ico--sq"><Icon name="shield" :size="26" :stroke="1.9" /></span>
+        <!-- пояснение — только в PDF (04.12.2026, пользователь: на экране «убери текст «Финансовая защита накоплений…»») -->
+        <span class="ct-text">{{ t('results.coverageTitle') }}<small class="pdf-only">{{ t('results.coverageSub') }}</small></span>
       </h3>
-      <div class="cov-table">
-        <div class="cov-head">
-          <span>{{ t('results.colCoverage') }}</span><span>{{ t('results.colSum') }}</span><span>{{ t('results.colPremium') }}</span>
+      <div class="cov-cards">
+        <div class="cov-card cov-card--green">
+          <div class="cov-card__head"><span class="cov-card__ic"><Icon name="heart" :size="28" :stroke="1.8" /></span><b>{{ t('results.covMain') }}</b></div>
+          <div class="cov-card__nums">
+            <div><span>{{ t('results.sumAssured') }}</span><strong>{{ money(result.sumAssured) }}</strong></div>
+            <div><span>{{ t('results.colPremium') }}</span><strong>{{ money(result.deathPremium) }}</strong></div>
+          </div>
         </div>
-        <div class="cov-row">
-          <span class="cov-label"><Icon name="heart" :size="20" />{{ t('results.covMain') }}</span>
-          <span class="cov-sum">{{ money(result.sumAssured) }}</span>
-          <span class="cov-prem">{{ money(result.deathPremium) }}</span>
-        </div>
-        <div class="cov-row">
-          <span class="cov-label"><Icon name="wheelchair" :size="20" />{{ t('results.covDisability') }}</span>
-          <span class="cov-sum">—</span>
-          <span class="cov-prem">{{ money(result.disabilityPremium) }}</span>
+        <div class="cov-card cov-card--blue">
+          <div class="cov-card__head"><span class="cov-card__ic"><Icon name="wheelchair" :size="28" :stroke="1.8" /></span><b>{{ t('results.covDisability') }}</b></div>
+          <div class="cov-card__nums">
+            <div><span>{{ t('results.sumAssured') }}</span><strong>—</strong></div>
+            <div><span>{{ t('results.colPremium') }}</span><strong>{{ money(result.disabilityPremium) }}</strong></div>
+          </div>
         </div>
       </div>
     </section>
@@ -167,9 +174,9 @@ import { useI18n } from '../i18n/index.js';
 
 const props = defineProps({ result: { type: Object, required: true } });
 
-// Расчёт трёх частей свёрнут; нажатие на любую часть раскрывает (и сворачивает) все три —
-// просьба заказчика 01.12.2026. В PDF и при печати — как на экране в этот момент.
-const showHow = ref(false);
+// Расчёт трёх частей раскрыт (04.12.2026, пользователь: «по умолчанию пусть будет раскрытым»; с 01.12.2026 был
+// свёрнут); нажатие на любую часть сворачивает (и раскрывает) все три. В PDF — всегда раскрыт (exportPdf.js).
+const showHow = ref(true);
 const { t, tip, pluralYears } = useI18n();
 const { money, isUsd, usd, fmtUsdValue } = useMoney();
 
@@ -264,13 +271,14 @@ const compHow = computed(() => {
 </script>
 
 <style scoped>
-/* «Из чего складывается сумма» шире графика: в ней три карточки с расчётом и «+» между ними */
+/* «Из чего складывается сумма» шире графика: в ней три карточки с расчётом и «+» между ними; график — той же
+   высоты рядом. «Страховая защита» (две карточки, как в PDF) — на всю ширину под ними. */
 .overview {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: calc(12px + 4 * var(--tall));
 }
-.coverage { grid-column: 1 / -1; }   /* таблица покрытий — на всю ширину под структурой и графиком */
+.coverage { grid-column: 1 / -1; }
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -283,16 +291,24 @@ const compHow = computed(() => {
 .structure, .chart { display: flex; flex-direction: column; }
 .structure { container: st / inline-size; }
 .grow { flex: 1 0 0; }
+/* Заголовок карточки — как на листе расчёта в PDF: значок в зелёном кружке (у «Страховой защиты» — в
+   зелёном квадрате), под названием — пояснение мельче. Те же правила — в TableTab и AccumulationChart. */
 .card-title {
-  display: flex; align-items: center; gap: 10px;
-  font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink);
-  margin-bottom: calc(7px + 2 * var(--tall));
+  display: flex; align-items: center; gap: calc(10px + 2 * var(--tall));
+  font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); line-height: 1.2;
+  margin-bottom: calc(9px + 3 * var(--tall));
 }
+/* flex, не inline-flex: html2canvas (PDF) теряет содержимое inline-flex */
 .ct-ico {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: calc(36px + 6 * var(--tall)); height: calc(36px + 6 * var(--tall)); border-radius: 50%;
+  background: #E8F3E2; color: #47903C;
 }
-.ct-ico.green { background: var(--green-soft); color: var(--green); }
+.ct-ico .ico { width: calc(20px + 2 * var(--tall)); height: calc(20px + 2 * var(--tall)); }
+.ct-ico--sq { border-radius: 11px; background: linear-gradient(135deg, #7CC04B, #4E9E36); color: #FFFFFF; }
+.ct-text { min-width: 0; }
+.ct-text small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(12px + 0.5 * var(--tall)); font-weight: 500; line-height: 1.3; }
+.ct-text small.pdf-only { display: none; }   /* в PDF включает pdf-calc.css */
 
 /* ── Полоса долей ── */
 .bar {
@@ -492,34 +508,66 @@ const compHow = computed(() => {
   .total-ic { display: none; }
 }
 
-/* ── Покрытия ── */
-.cov-table { border-radius: 12px; overflow: hidden; border: 1px solid #EEF2F7; }
-.cov-head, .cov-row {
-  display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr) minmax(0, 0.9fr);
-  gap: 10px; align-items: center; padding: calc(7px + 2 * var(--tall)) calc(12px + 4 * var(--tall));
+/* ── Страховая защита: две карточки (как на листе расчёта в PDF) ──
+   Карточки одной высоты, суммы — по низу: у одной название длиннее. Узкая карточка (< 330 px) — суммы
+   друг под другом, подпись слева, сумма справа. */
+.cov-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(10px + 4 * var(--tall)); }
+.cov-card {
+  container: cov / inline-size;
+  display: flex; flex-direction: column; padding: calc(11px + 4 * var(--tall)) calc(14px + 4 * var(--tall)) calc(12px + 4 * var(--tall));
+  border: 1px solid; border-radius: calc(16px + 2 * var(--tall));
 }
-.cov-head { background: #F3F6FA; font-size: calc(13px + 0.5 * var(--tall)); font-weight: 700; color: var(--ink-2); }
-.cov-head span:not(:first-child), .cov-sum, .cov-prem { text-align: center; }
-.cov-row { border-top: 1px solid #EEF2F7; }
-.cov-label { display: flex; align-items: center; gap: 12px; font-size: calc(14px + 1 * var(--tall)); color: var(--ink); line-height: 1.3; }
-.cov-label .ico { color: var(--ink-2); }
-.cov-sum { font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--green); white-space: nowrap; }
-.cov-prem { font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); white-space: nowrap; }
+.cov-card--green { border-color: #D3E8C9; background: linear-gradient(135deg, #EEF7E9, #F9FCF7); }
+.cov-card--blue { border-color: #D3E1F1; background: linear-gradient(135deg, #EAF2FC, #F8FBFE); }
+.cov-card__head { display: flex; align-items: center; gap: calc(10px + 2 * var(--tall)); }
+.cov-card__ic {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: calc(38px + 6 * var(--tall)); height: calc(38px + 6 * var(--tall)); border-radius: 50%;
+}
+.cov-card__ic .ico { width: calc(21px + 3 * var(--tall)); height: calc(21px + 3 * var(--tall)); }
+.cov-card--green .cov-card__ic { background: #DDEFD4; color: #47903C; }
+.cov-card--blue .cov-card__ic { background: #DCE8F7; color: #2F6BB8; }
+.cov-card__head b { color: var(--ink); font-size: calc(13px + 0.5 * var(--tall)); font-weight: 600; line-height: 1.35; }
+.cov-card__nums { display: grid; grid-template-columns: 1fr 1fr; margin-top: auto; padding-top: calc(9px + 3 * var(--tall)); }
+.cov-card__nums > div { min-width: 0; }
+.cov-card__nums > div + div { padding-left: calc(12px + 4 * var(--tall)); border-left: 1px solid #D5DFEA; }
+.cov-card__nums span { display: block; color: var(--ink-2); font-size: calc(12px + 0.5 * var(--tall)); line-height: 1.3; }
+.cov-card__nums strong {
+  display: block; margin-top: 2px; color: var(--ink); font-size: calc(19px + 3 * var(--tall)); font-weight: 800;
+  line-height: 1.15; letter-spacing: -0.01em; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.cov-card--green .cov-card__nums div:first-child strong { color: #3E8A2F; }
+@container cov (max-width: 330px) {
+  .cov-card__nums { grid-template-columns: minmax(0, 1fr); row-gap: 3px; }
+  .cov-card__nums > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .cov-card__nums > div + div { padding-left: 0; border-left: 0; }
+  .cov-card__nums span { font-size: 12px; }
+  .cov-card__nums strong { margin-top: 0; font-size: 16px; }
+}
 
+
+/* Одна колонка (планшет, телефон): структура, график, «Страховая защита» — друг под другом, как в PDF */
 @media (max-width: 980px) {
   .overview { grid-template-columns: minmax(0, 1fr); }
 }
+/* узко — карточки «Страховой защиты» друг под другом */
+@media (max-width: 640px) {
+  .cov-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 @media (max-width: 480px) {
   .card { padding: 14px; }
-  .card-title { font-size: 16.5px; }
+  .card-title { font-size: 16px; gap: 10px; }
+  .ct-ico { width: 34px; height: 34px; }
+  .ct-ico .ico { width: 19px; height: 19px; }
+  .ct-text small { font-size: 11px; }
   /* полоса долей и «Сумма на образование» на телефоне — в @container st (max-width: 430px) */
-  /* «Страховая защита» на телефоне (02.12.2026): текст покрытий мельче, строк меньше.
-     ⚠️ Шапка и каждая строка — отдельные сетки: столбцы — только долями (fr), не по содержимому,
-     иначе разъедутся. «Ваши взносы» уже: там короткие суммы. */
-  .cov-head, .cov-row { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 0.85fr); padding: 8px 10px; gap: 6px; }
-  .cov-head { font-size: 10px; line-height: 1.25; }   /* каз. «сыйақыңыз» — в узкий столбец */
-  .cov-label { font-size: 11px; gap: 6px; line-height: 1.3; }
-  .cov-label .ico { flex: none; width: 16px; height: 16px; }
-  .cov-sum, .cov-prem { font-size: 12px; }
+  /* «Страховая защита» на телефоне: значок и текст мельче, суммы — в строку под названием */
+  .cov-card { padding: 10px 12px 11px; border-radius: 14px; }
+  .cov-card__ic { width: 34px; height: 34px; }
+  .cov-card__ic .ico { width: 19px; height: 19px; }
+  .cov-card__head b { font-size: 12px; }
+  .cov-card__nums { padding-top: 8px; }
+  .cov-card__nums span { font-size: 11px; }
+  .cov-card__nums strong { font-size: 16px; }
 }
 </style>

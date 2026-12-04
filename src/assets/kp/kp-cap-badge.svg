@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="170" viewBox="0 0 120 85">
+  <!-- Шапочка выпускника на волне в шапке КП: белая с зелёным контуром -->
+  <g transform="rotate(-10 60 42)" stroke="#47903C" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M28 40 V60 C28 68 44 74 60 74 C76 74 92 68 92 60 V40" fill="#FFFFFF"/>
+    <path d="M6 31 L60 9 L114 31 L60 53 Z" fill="#FFFFFF"/>
+    <path d="M104 35 V57" fill="none"/>
+    <circle cx="104" cy="61" r="4.5" fill="#47903C" stroke="none"/>
+  </g>
+</svg>

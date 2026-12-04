@@ -139,6 +139,37 @@
     <template v-else-if="name === 'award'">
       <circle cx="12" cy="9" r="5.5" /><path d="M8.7 13.5 7.6 21l4.4-2.4 4.4 2.4-1.1-7.5" />
     </template>
+    <!-- мишень со стрелкой — «Главная цель программы» (КП, 03.12.2026) -->
+    <template v-else-if="name === 'target'">
+      <circle cx="11" cy="13" r="8" /><circle cx="11" cy="13" r="4.2" /><path d="M11 13l8.5-8.5" /><path d="M16.2 4.5h3.3v3.3" />
+    </template>
+    <!-- второй лист КП (04.12.2026): часы, открытая книга -->
+    <template v-else-if="name === 'clock'"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></template>
+    <template v-else-if="name === 'book-open'">
+      <path d="M3.5 6.2c2.9-1 5.7-.9 8.5.9 2.8-1.8 5.6-1.9 8.5-.9v12.3c-2.9-1-5.7-.9-8.5.9-2.8-1.8-5.6-1.9-8.5-.9z" /><path d="M12 7.1v12.3" />
+    </template>
+    <!-- третий лист КП (04.12.2026): WhatsApp (пузырь с трубкой), ссылка, почта, колледж -->
+    <template v-else-if="name === 'whatsapp'">
+      <path d="M12 3.6a8.4 8.4 0 0 0-7.2 12.7L3.6 20.4l4.2-1.1A8.4 8.4 0 1 0 12 3.6z" />
+      <path d="M9.3 7.9c.3 0 .5.1.6.4l.7 1.6c.1.3 0 .6-.2.8l-.5.5c.6 1.2 1.6 2.2 2.8 2.8l.5-.5c.2-.2.5-.3.8-.2l1.6.7c.3.1.4.3.4.6v.6c0 .9-.8 1.6-1.7 1.5-3.4-.4-6-3-6.4-6.4-.1-.9.6-1.7 1.5-1.7z" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'link'">
+      <path d="M10.2 13.8a3.8 3.8 0 0 0 5.4 0l3-3a3.8 3.8 0 0 0-5.4-5.4l-1.1 1.1" /><path d="M13.8 10.2a3.8 3.8 0 0 0-5.4 0l-3 3a3.8 3.8 0 0 0 5.4 5.4l1.1-1.1" />
+    </template>
+    <template v-else-if="name === 'mail'"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2" /><path d="m4.5 7.5 7.5 5.5 7.5-5.5" /></template>
+    <template v-else-if="name === 'school'">
+      <path d="M3.5 20.5h17" /><path d="M5 20.5v-9h14v9" /><path d="M3.5 11.5 12 6.2l8.5 5.3" /><path d="M12 6.2V3.5h3" /><path d="M8.2 14.5v3M12 14.5v3M15.8 14.5v3" />
+    </template>
+    <!-- люди — «Участники» (второй лист КП) -->
+    <template v-else-if="name === 'users'">
+      <circle cx="9" cy="8.5" r="3.2" /><path d="M3.5 19.5c.5-3.3 2.7-5.4 5.5-5.4s5 2.1 5.5 5.4" />
+      <circle cx="17" cy="9.6" r="2.6" /><path d="M15.6 14c2.6.1 4.5 2 5 4.8" />
+    </template>
+    <!-- приложение к КП (перечни вузов и колледжей, 04.12.2026): залитая метка города; тот же путь — в pdfAppendix.js -->
+    <template v-else-if="name === 'pin-fill'">
+      <path d="M12 22.5s-7.5-6.4-7.5-12.6a7.5 7.5 0 0 1 15 0c0 6.2-7.5 12.6-7.5 12.6z" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="9.9" r="2.9" fill="#FFFFFF" stroke="none" />
+    </template>
   </svg>
 </template>
 

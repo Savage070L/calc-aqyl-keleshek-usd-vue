@@ -2,8 +2,11 @@
  * Данные коммерческого предложения, которые вводят на странице «Коммерческое
  * предложение» (KpBuilder.vue) перед скачиванием PDF или печатью:
  * ФИО страхователя и контакты менеджера. Всё необязательно.
- * eduList — прикладывать ли перечни вузов и колледжей (KpEduAppendix, 03.12.2026); запоминается
- * вместе с контактами менеджера.
+ * edu.vuz / edu.college — включать ли в КП вузы и колледжи (03.12.2026, «сделай опциональным включение
+ * ВУЗов и коллерджей… по умолчанию включены»): блок «Где можно учиться» и перечни в конце PDF (KpEduAppendix).
+ * Не запоминаются: при каждом открытии калькулятора — снова включены.
+ * blocks — конструктор КП (04.12.2026, пользователь: «пусть КП будет как конструктор: каждый блок добавить или
+ * исключить, так же как вузы и колледжи»): блоки трёх листов КП и листов расчёта; тоже не запоминаются.
  *
  * Общее состояние для KpBuilder (ввод, предпросмотр) и KpDocument (PDF, печать).
  * Контакты менеджера запоминаются в этом браузере (localStorage) — менеджер вводит
@@ -18,7 +21,7 @@ import { getProductConfig } from '../core/api.js';
 import { useI18n } from '../i18n/index.js';
 
 const KEY = 'aqyl-kp-manager';
-const MANAGER_FIELDS = ['managerName', 'managerPhone', 'waSame', 'managerWa', 'managerEmail', 'eduList'];
+const MANAGER_FIELDS = ['managerName', 'managerPhone', 'waSame', 'managerWa', 'managerEmail'];
 
 function loadSaved() {
   try {
@@ -37,8 +40,53 @@ export const kpInfo = reactive({
   waSame: saved.waSame !== false,
   managerWa: typeof saved.managerWa === 'string' ? saved.managerWa : '',
   managerEmail: typeof saved.managerEmail === 'string' ? saved.managerEmail : '',
-  eduList: saved.eduList !== false,
+  edu: { vuz: true, college: true },
+  blocks: {},   // ниже — все блоки включены
+  // обращение к клиенту (04.12.2026, пользователь: «мы в КП совсем не обращаемся к клиенту — давай поле»);
+  // пусто — по умолчанию: «Уважаемый Арман Сейтов! Мы подготовили для Вас…» (kpGreeting). Не запоминается
+  greetText: '',
 });
+
+/**
+ * Состав КП — группы и блоки в порядке листов. Ключи листов КП — для KpDocument.vue (v-if у секций),
+ * расчёта — для exportPdf.js (CALC_BLOCKS: что убрать из копии) и печати (классы kp-off-* у рамки).
+ */
+export const KP_GROUPS = [
+  { key: 'sheet1', blocks: ['cover', 'greet', 'sum', 'how', 'keys', 'about'] },
+  { key: 'sheet2', blocks: ['p2head', 'mission', 'protect', 'sa', 'pay'] },
+  { key: 'sheet3', blocks: ['grant', 'where', 'contact', 'note'] },
+  { key: 'calc', blocks: ['cSums', 'cStructure', 'cChart', 'cCoverage', 'cSchedule', 'cSurrender', 'cPayments'] },
+];
+KP_GROUPS.forEach((g) => g.blocks.forEach((b) => { kpInfo.blocks[b] = true; }));
+
+/** Листы КП, в которых остался хоть один блок: [лист 1, лист 2, лист 3]. */
+export const kpSheetsOn = computed(() => KP_GROUPS.slice(0, 3).map((g) => g.blocks.some((b) => kpInfo.blocks[b])));
+/** Выключенные блоки листов расчёта (ключи CALC_KEYS в exportPdf.js). */
+export const kpCalcOff = computed(() => KP_GROUPS[3].blocks.filter((b) => !kpInfo.blocks[b]));
+
+/** Какие перечни включены в КП: ['vuz', 'college'] — по умолчанию оба, [] — КП без вузов и колледжей. */
+export const kpEduKinds = computed(() => ['vuz', 'college'].filter((k) => kpInfo.edu[k]));
+/**
+ * Обращение к клиенту: { head, body } — «Уважаемый Арман Сейтов!» (жирным) и текст.
+ * Своё (поле на странице КП): если начинается с «…!», это начало — жирным. Иначе — по умолчанию:
+ * по ФИО страхователя и полу родителя («Уважаемая …» / «Уважаемый …»), без ФИО — «Уважаемый (-ая) клиент!».
+ * own: false — только по умолчанию (подсказка в пустом поле).
+ */
+export function kpGreeting(t, { gender, product, own = true }) {
+  const text = own ? kpInfo.greetText.trim() : '';
+  if (text) {
+    const m = /^([^!.?\n]{2,80}!)\s*([\s\S]*)$/.exec(text);
+    return m ? { head: m[1], body: m[2] } : { head: '', body: text };
+  }
+  const name = kpInfo.client.trim();
+  return {
+    head: name ? t(gender === 'female' ? 'kp.greetingF' : 'kp.greetingM', { name }) : t('kp.greeting'),
+    body: t('kp.greetText', { product }),
+  };
+}
+
+/** В файле есть хоть что-то: блок КП, расчёта или перечень. */
+export const kpHasContent = computed(() => Object.values(kpInfo.blocks).some(Boolean) || kpEduKinds.value.length > 0);
 
 watch(() => MANAGER_FIELDS.map((k) => kpInfo[k]), () => {
   try {
@@ -63,7 +111,9 @@ export function phoneText(s) {
 
 /** QR → SVG (data URL). Тёмные модули — строками-полосами: файл в несколько раз меньше. */
 export function qrSvg(text, { dark = '#1D3650', light = '#FFFFFF', margin = 2 } = {}) {
-  const qr = qrcode(0, 'M');
+  // «Q» — 25 % на ошибки: в КП поверх центра значок (~6 % площади, 04.12.2026). «H» плотнее — код WhatsApp
+  // с длинным текстом сообщения в 112 px уже не читался; «Q» — читается и со значком (проверено распознаванием)
+  const qr = qrcode(0, 'Q');
   qr.addData(text);
   qr.make();
   const n = qr.getModuleCount();

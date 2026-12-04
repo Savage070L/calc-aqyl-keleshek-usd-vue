@@ -1,21 +1,31 @@
 <template>
-  <div class="chart-block" v-if="live.bars.length">
+  <!-- 04.12.2026, пользователь: «в точности как в КП» — и на экране, и в мобилке: подписи частей в порядке КП (как
+       части в столбце: доплата компании, доплата государства, ваши взносы), над шкалой — подпись оси, над последним
+       столбцом — итог. Подписи на экране — только названия, сверху (пользователь: «значения в подписях не нужны»);
+       в PDF — справа от графика, с долями и суммами (макет пользователя). -->
+  <div v-if="live.bars.length" class="chart-block">
     <h3 class="card-title">
-      <span class="ct-ico"><Icon name="bars" :size="18" /></span>
-      {{ t('chart.title') }}
+      <span class="ct-ico"><Icon name="bars" :size="26" :stroke="1.9" /></span>
+      <span class="ct-text">{{ t('chart.title') }}</span>
     </h3>
-    <div class="legend">
-      <span><i class="lg lg-prem"></i>{{ t('chart.premiums') }}</span>
-      <span><i class="lg lg-state"></i>{{ t('chart.state') }}</span>
-      <span><i class="lg lg-company"></i>{{ t('chart.company') }}</span>
+    <div class="legend screen-only">
+      <span v-for="s in sideParts" :key="s.key"><i class="lg" :class="s.lg"></i>{{ s.label }}</span>
     </div>
+    <aside class="chart-side pdf-only">
+      <div v-for="s in sideParts" :key="s.key" class="cs-item" :class="`cs-${s.key}`">
+        <i class="lg" :class="s.lg"></i>
+        <div><b>{{ s.label }}</b><p><em>{{ s.pct }} %</em><i>|</i>{{ money(s.value) }}</p></div>
+      </div>
+    </aside>
     <!-- Столбцы — даты графика «Данные с расч» (31.12 и дата окончания); высота столбца —
          расчётная сумма F, а части — те же, что в «Из чего складывается сумма»:
          ваши взносы + доплата от государства + доплата от компании (просьба заказчика 30.11.2026).
          Наведение (или касание, или фокус с клавиатуры) на год — подсказка с суммами. -->
     <div ref="plot" class="plot" @mouseleave="hide">
+      <!-- подпись оси — над шкалой, в верхнем поле рисунка (в нём же справа — итог) -->
+      <p class="chart-axis">{{ axisTitle }}</p>
       <!-- Два рисунка из одной разметки (layout): экранный — по размеру области (ResizeObserver), и
-           для PDF — всегда 900 × 300 в компьютерном виде (03.12.2026: в файл попадал график экрана —
+           для PDF — всегда 650 × 270 в компьютерном виде (03.12.2026: в файл попадал график экрана —
            с телефона с повёрнутыми годами, с большого монитора крошечный). На экране второй скрыт. -->
       <svg v-for="L in [live, print]" :key="L.kind" :viewBox="`0 0 ${L.W} ${L.H}`" class="chart-svg"
            :class="{ 'chart-svg--print': L.kind === 'print' }" :role="L.kind === 'live' ? 'img' : null"
@@ -23,11 +33,11 @@
         <line v-for="my in L.minorLines" :key="`m${my}`" :x1="L.padL" :x2="L.W - L.padR" :y1="my" :y2="my" class="grid-minor" />
         <g v-for="g in L.gridLines" :key="g.y">
           <line :x1="L.padL" :x2="L.W - L.padR" :y1="g.y" :y2="g.y" class="grid" />
+          <!-- шкала — только слева (04.12.2026, пользователь: «убери подпись сумм по вертикальной оси справа») -->
           <text v-if="g.label" :x="L.padL - 8" :y="g.y + 4" class="axis-y">{{ g.label }}</text>
-          <text v-if="g.label && !L.phone" :x="L.W - L.padR + 8" :y="g.y + 4" class="axis-y axis-y--r">{{ g.label }}</text>
         </g>
         <!-- подсветка выбранного года -->
-        <rect v-if="L.kind === 'live' && active" class="band" :x="active.slotX" :y="padT" :width="active.slotW" :height="L.H - padT - L.padB" />
+        <rect v-if="L.kind === 'live' && active" class="band" :x="active.slotX" :y="L.padT" :width="active.slotW" :height="L.H - L.padT - L.padB" />
         <g v-for="(b, i) in L.bars" :key="b.key" class="col" :class="{ dim: L.kind === 'live' && hover !== null && hover !== i }">
           <rect :x="b.x" :y="b.yPrem" :width="b.w" :height="b.hPrem" class="bar-prem" />
           <rect :x="b.x" :y="b.yState" :width="b.w" :height="b.hState" class="bar-state" />
@@ -40,20 +50,30 @@
         <!-- зоны наведения — вся высота колонки года, поверх столбцов (только на экране) -->
         <template v-if="L.kind === 'live'">
           <rect v-for="(b, i) in L.bars" :key="`hit-${b.key}`" class="hit"
-                :x="b.slotX" :y="padT" :width="b.slotW" :height="L.H - padT - L.padB"
+                :x="b.slotX" :y="L.padT" :width="b.slotW" :height="L.H - L.padT - L.padB"
                 tabindex="0" role="button" :aria-label="b.aria"
                 @mouseenter="show(i)" @click="show(i)" @focus="show(i)" @blur="onBlur" />
         </template>
       </svg>
 
+      <!-- итог над последним столбцом: зелёная плашка, хвостик и точка на вершине (якорь — вершина столбца,
+           в % своего рисунка): экранный — у экранного графика, для PDF — у рисунка для PDF -->
+      <span v-if="live.callout" class="chart-callout screen-only" :style="{ left: `${live.callout.x}%`, top: `${live.callout.y}%` }" aria-hidden="true">
+        <i class="chart-callout__tail"></i><span class="chart-callout__pill">{{ money(result.totalPayout) }}</span><i class="chart-callout__dot"></i>
+      </span>
+      <span v-if="print.callout" class="chart-callout pdf-only" :style="{ left: `${print.callout.x}%`, top: `${print.callout.y}%` }">
+        <i class="chart-callout__tail"></i><span class="chart-callout__pill">{{ money(result.totalPayout) }}</span><i class="chart-callout__dot"></i>
+      </span>
+
+      <!-- подсказка: части — в том же порядке, что подписи и столбец (сверху вниз) -->
       <div v-if="active" class="tip" :class="tipSide" :style="{ left: `${tipLeft}%` }" role="tooltip">
         <div class="tip-head">
           <b>{{ active.label }}</b>
           <span>{{ active.dateText }}</span>
         </div>
-        <div class="tip-row"><i class="lg lg-prem"></i><span>{{ t('chart.premiums') }}</span><b>{{ money(active.premiums) }}</b></div>
-        <div class="tip-row"><i class="lg lg-state"></i><span>{{ t('chart.state') }}</span><b>{{ money(active.state) }}</b></div>
         <div class="tip-row"><i class="lg lg-company"></i><span>{{ t('chart.company') }}</span><b>{{ active.company > 0.5 ? money(active.company) : '—' }}</b></div>
+        <div class="tip-row"><i class="lg lg-state"></i><span>{{ t('chart.state') }}</span><b>{{ money(active.state) }}</b></div>
+        <div class="tip-row"><i class="lg lg-prem"></i><span>{{ t('chart.premiums') }}</span><b>{{ money(active.premiums) }}</b></div>
         <div class="tip-total"><span>{{ t('chart.total') }}</span><b>{{ money(active.total) }}</b></div>
       </div>
     </div>
@@ -92,7 +112,6 @@ onMounted(() => {
   phone.value = mqPhone.matches;
   mqPhone.addEventListener('change', onPhone);
 });
-const padT = 10;
 
 // ── Части суммы по годам — как в «Из чего складывается сумма» (G22 / G23 / G24 книги) ──
 //   • ваши взносы — уплачено к дате (график взносов);
@@ -145,6 +164,31 @@ function short(v) {
   return `${pre}${v}`;
 }
 
+// Подпись над шкалой — «Сумма накоплений, ₸» (единицы — в самих подписях: «1 млн», «500 тыс»)
+const axisTitle = computed(() => t('chart.axisTitle', { unit: isUsd.value ? '$' : '₸' }));
+// Подписи частей с долями (как «Из чего складывается сумма»: целые проценты, в сумме 100) и суммами
+function roundTo100(values) {
+  const floors = values.map((v) => Math.floor(v));
+  let rest = Math.round(values.reduce((a, b) => a + b, 0)) - floors.reduce((a, b) => a + b, 0);
+  const order = values.map((v, i) => [v - Math.floor(v), i]).sort((a, b) => b[0] - a[0]);
+  for (let j = 0; j < order.length && rest > 0; j++, rest--) floors[order[j][1]]++;
+  return floors;
+}
+const sideParts = computed(() => {
+  const r = props.result;
+  const total = r && r.totalPayout ? r.totalPayout : 0;
+  if (!total) return [];
+  const p = Math.max(0, r.totalPremiums) / total * 100;
+  const st = Math.max(0, r.stateContribution) / total * 100;
+  const [pp, ps, pc] = roundTo100([p, st, Math.max(0, 100 - p - st)]);
+  // сверху вниз — как части в столбце: доплата компании сверху, ваши взносы снизу (пользователь, 04.12.2026)
+  return [
+    { key: 'comp', lg: 'lg-company', label: t('chart.company'), pct: pc, value: r.companyContribution },
+    { key: 'state', lg: 'lg-state', label: t('chart.state'), pct: ps, value: r.stateContribution },
+    { key: 'prem', lg: 'lg-prem', label: t('chart.premiums'), pct: pp, value: r.totalPremiums },
+  ];
+});
+
 // ── Подписи лет (просьба заказчика 01.12.2026) ──
 // Каждый год, если помещается в один ряд; не помещается — через один (через два…).
 // Последний год (окончание договора) подписан всегда. Два ряда подписей заказчику не
@@ -153,20 +197,27 @@ const LABEL_W = 32;                             // «2040» при шрифте 
 const LABEL_W_ROT = 13;                         // повёрнутый «2040» (телефон) — высота строки 11 px + зазор
 
 // Разметка графика для области W × H (px). Экран — live (размер области, телефон — по matchMedia),
-// PDF — print: всегда 900 × 300 в компьютерном виде (шкала с обеих сторон, годы горизонтально).
-const PRINT_W = 900, PRINT_H = 300;
+// PDF — print: 650 × 270 в компьютерном виде (04.12.2026, макет пользователя: справа от графика — легенда
+// с суммами, шкала только слева — как на экране: «1 млн», «500 тыс» (пользователь: не «1,0 … 10,0»),
+// над шкалой «Сумма накоплений, ₸», сверху — итог).
+const PRINT_W = 650, PRINT_H = 270;   // ниже — в долларах (строка «≈ … ₸» в карточках) «Страховая защита» не помещалась на лист
 function layout(kind, Wv, Hv, ph) {
-  const padL = ph ? 48 : 62;
-  const padR = ph ? 8 : 62;
+  const isPrint = kind === 'print';
+  // шкала — только слева (с 01.12.2026 на компьютере была и справа; 04.12.2026 пользователь попросил убрать);
+  // справа — запас под плашку с итогом над последним столбцом
+  const padL = isPrint ? 58 : ph ? 48 : 62;
+  const padR = isPrint ? 14 : ph ? 8 : 16;
   const padB = ph ? 38 : 28;   // повёрнутый год «2040» — ~26 px
+  const pt = isPrint ? 56 : ph ? 40 : 44;   // сверху — место под подпись оси и плашку с итогом
   // не больше 11 подписей: на высоком графике иначе шаг 0,5 млн — подписи сливаются в столбик
-  const ticks = Math.min(11, Math.max(3, Math.floor((Hv - padT - padB) / MIN_TICK_GAP)));
+  const ticks = Math.min(11, Math.max(3, Math.floor((Hv - pt - padB) / MIN_TICK_GAP)));
   const step = niceStep(maxVal.value, ticks);
   const top = Math.ceil(maxVal.value / step) * step;
-  const y = (v) => padT + (Hv - padT - padB) * (1 - v / top);
+  const y = (v) => pt + (Hv - pt - padB) * (1 - v / top);
 
   const gridLines = [];
-  // «0» не подписываем (просьба заказчика 02.12.2026: «значение 0 не нужно показывать») — линия остаётся
+  // «0» не подписываем (просьба заказчика 02.12.2026: «значение 0 не нужно показывать») — линия остаётся.
+  // В PDF подписи те же, что на экране: «1 млн», «500 тыс» (04.12.2026, пользователь — вместо «1,0 … 10,0»)
   for (let v = 0; v <= top + 1e-9; v += step) gridLines.push({ y: y(v), label: v > 0 ? short(v) : '' });
 
   // Низкий график: подписи через 2 (или 5) — между ними тонкие линии без подписи на каждой
@@ -174,7 +225,7 @@ function layout(kind, Wv, Hv, ph) {
   const minorLines = [];
   const p = Math.pow(10, Math.floor(Math.log10(step)));
   const m = Math.round(step / p * 10) / 10;
-  if ((m === 2 || m === 5) && (Hv - padT - padB) / top * p >= 6) {
+  if ((m === 2 || m === 5) && (Hv - pt - padB) / top * p >= 6) {
     for (let v = p; v < top - 1e-9; v += p) {
       if (Math.abs(v / step - Math.round(v / step)) > 1e-6) minorLines.push(y(v));
     }
@@ -216,7 +267,10 @@ function layout(kind, Wv, Hv, ph) {
       aria: `${label}: ${t('chart.total')} ${money(r.total)}`,
     };
   });
-  return { kind, W: Wv, H: Hv, phone: ph, padL, padR, padB, gridLines, minorLines, bars };
+  // итог над последним столбцом: вершина столбца в % рисунка
+  const last = bars[bars.length - 1];
+  const callout = last ? { x: (last.x + last.w / 2) / Wv * 100, y: last.yCompany / Hv * 100 } : null;
+  return { kind, W: Wv, H: Hv, phone: ph, padT: pt, padL, padR, padB, gridLines, minorLines, bars, callout };
 }
 const live = computed(() => layout('live', W.value, H.value, phone.value));
 const print = computed(() => layout('print', PRINT_W, PRINT_H, false));
@@ -267,13 +321,31 @@ watch(() => props.result, hide);
 </script>
 
 <style scoped>
-/* Блок заполняет карточку (она — flex-колонка той же высоты, что «Структура»),
-   а область графика — всё, что осталось под заголовком и легендой. */
+/* Блок заполняет карточку (она — flex-колонка во всю высоту ряда «Обзора»): заголовок, подписи частей,
+   график — всё оставшееся место. В PDF — своя раскладка (src/styles/pdf-calc.css): график слева, подписи справа. */
 .chart-block { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-.card-title { display: flex; align-items: center; gap: 10px; font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); margin-bottom: calc(6px + 3 * var(--tall)); }
-.ct-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--green-soft); color: var(--green); }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: calc(12.5px + 0.5 * var(--tall)); color: var(--ink-2); margin-bottom: calc(4px + 2 * var(--tall)); }
-.legend span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* заголовок — как в «Обзоре» (OverviewTab): значок в зелёном кружке */
+.card-title {
+  display: flex; align-items: center; gap: calc(10px + 2 * var(--tall));
+  font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); line-height: 1.2;
+  margin-bottom: calc(8px + 3 * var(--tall));
+}
+.ct-ico {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: calc(36px + 6 * var(--tall)); height: calc(36px + 6 * var(--tall)); border-radius: 50%;
+  background: #E8F3E2; color: #47903C;
+}
+.ct-ico .ico { width: calc(20px + 2 * var(--tall)); height: calc(20px + 2 * var(--tall)); }
+
+/* подписи частей — только названия, квадрат цвета части (скруглён, как в PDF) */
+.legend {
+  display: flex; flex-wrap: wrap; gap: 5px 16px; margin-bottom: calc(4px + 2 * var(--tall));
+  font-size: calc(13px + 0.5 * var(--tall)); font-weight: 600; color: var(--ink); line-height: 1.3;
+}
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend .lg { width: calc(14px + 2 * var(--tall)); height: calc(14px + 2 * var(--tall)); border-radius: 4px; }
+
 .lg { width: 12px; height: 12px; display: inline-block; flex-shrink: 0; }   /* квадрат — как сегменты столбцов */
 /* цвета — как у полосы «Из чего складывается сумма» */
 .lg-prem { background: var(--seg-premium); }    .bar-prem { fill: var(--seg-premium); }
@@ -282,15 +354,16 @@ watch(() => props.result, hide);
 
 /* svg — поверх области целиком и в её размер не входит (иначе высота раскачивалась бы
    по кругу: svg → область → ResizeObserver → svg) */
-/* Минимум невелик: высоту ряда задаёт карточка «Из чего складывается сумма» — со свёрнутым
-   расчётом ряд низкий, с раскрытым график вытягивается вместе с ней (просьба заказчика 01.12.2026) */
-.plot { position: relative; flex: 1 1 auto; min-height: calc(130px + 30 * var(--tall)); }
+/* Минимум невелик: высоту задаёт ряд «Обзора» — со свёрнутым расчётом «Из чего складывается сумма»
+   ниже, с раскрытым график вытягивается вместе с ним (просьба заказчика 01.12.2026) */
+/* ⚠️ width: 100% — в сетке элемент с aspect-ratio (телефон, планшет) не растягивается по ширине колонки,
+   а берёт ширину от min-height: на 375 px график выходил шириной 526 px и обрезался справа */
+.plot { position: relative; flex: 1 1 auto; width: 100%; min-width: 0; min-height: calc(150px + 40 * var(--tall)); }
 .chart-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .chart-svg--print { display: none; }   /* рисунок для PDF: на экране скрыт, в файле — вместо экранного */
 .grid { stroke: #E8EEF5; stroke-width: 1; }
 .grid-minor { stroke: #F1F5FA; stroke-width: 1; stroke-dasharray: 3 3; }
 .axis-y { fill: var(--muted); font-size: 11px; text-anchor: end; }
-.axis-y--r { text-anchor: start; }              /* та же шкала справа */
 .axis-x { fill: var(--ink-2); font-size: 12px; text-anchor: middle; }
 .axis-x--rot { font-size: 11px; text-anchor: end; }   /* телефон: годы повёрнуты на 90° */
 .band { fill: #EAF2FC; }
@@ -298,6 +371,28 @@ watch(() => props.result, hide);
 .col.dim { opacity: 0.4; }
 .hit { fill: transparent; cursor: pointer; outline: none; }
 .hit:focus-visible { stroke: var(--green-2); stroke-width: 2; }
+
+/* подпись оси — в верхнем поле рисунка, над шкалой */
+.chart-axis {
+  position: absolute; top: 6px; left: 0; z-index: 1; margin: 0; pointer-events: none;
+  color: var(--ink-2); font-size: calc(12px + 0.5 * var(--tall)); font-weight: 600; white-space: nowrap;
+}
+/* итог над последним столбцом: зелёная плашка, хвостик и точка на вершине (якорь нулевой ширины — без transform).
+   ⚠️ display здесь не задавать: у плашки для PDF его включает класс .pdf-only / pdf-calc.css */
+.chart-callout { position: absolute; width: 0; height: 0; z-index: 2; pointer-events: none; }
+.chart-callout__dot {
+  position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid #FFFFFF; background: #47903C;
+}
+.chart-callout__pill {
+  position: absolute; right: -16px; bottom: 13px; padding: 4px 10px; border-radius: 9px; white-space: nowrap;
+  background: linear-gradient(135deg, #5DA83A, #3E8A2F); color: #FFFFFF;
+  font-size: calc(14px + 1 * var(--tall)); font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums;
+}
+.chart-callout__tail {
+  position: absolute; left: -6px; bottom: 7px; width: 0; height: 0;
+  border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid #3E8A2F;
+}
 
 /* ── Подсказка ── */
 .tip {
@@ -330,15 +425,20 @@ watch(() => props.result, hide);
 
 /* Одна колонка (карточка на всю ширину) — высота графика от ширины, как у картинки */
 @media (max-width: 980px) {
-  .plot { min-height: 180px; aspect-ratio: 640 / 260; }
+  .plot { min-height: 220px; aspect-ratio: 640 / 280; }
 }
 @media (max-width: 480px) {
-  .card-title { font-size: 16.5px; }
-  /* легенда мельче (просьба заказчика 02.12.2026) — от 375 px в одну строку: шрифт от ширины экрана
+  .card-title { font-size: 16px; gap: 10px; }
+  .ct-ico { width: 34px; height: 34px; }
+  .ct-ico .ico { width: 19px; height: 19px; }
+  .plot { min-height: 230px; }
+  .chart-axis { top: 4px; font-size: 11px; }
+  .chart-callout__pill { font-size: 12.5px; padding: 3px 8px; bottom: 12px; right: -10px; }
+  /* подписи мельче (просьба заказчика 02.12.2026) — от 375 px в одну строку: шрифт от ширины экрана
      (375 px — 9 px, 430 px — 10,5 px); 106 px — поля страницы и карточки, квадраты и зазоры */
-  .legend { font-size: 9.5px; font-size: clamp(9px, calc((100vw - 106px) / 30), 10.5px); gap: 3px 7px; }
+  .legend { font-size: 9.5px; font-size: clamp(9px, calc((100vw - 106px) / 30), 10.5px); font-weight: 400; color: var(--ink-2); gap: 3px 7px; }
   .legend span { gap: 4px; }
-  .legend .lg { width: 8px; height: 8px; }
+  .legend .lg { width: 8px; height: 8px; border-radius: 2px; }
   .tip { font-size: 12px; padding: 10px 11px; max-width: 68%; }
   .tip-head b { font-size: 15px; }
 }

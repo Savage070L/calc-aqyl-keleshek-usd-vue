@@ -1,8 +1,11 @@
 <template>
   <section class="card">
+    <!-- заголовок — как на листе расчёта в PDF (04.12.2026; на экране — с того же дня): значок в кружке; пояснение
+         под названием — только в PDF (на экране пользователь убрал их у «Обзора» — здесь так же) -->
     <h3 class="card-title">
-      <span class="ct-ico"><Icon :name="icon" :size="18" /></span>
-      {{ title }} <InfoTooltip v-bind="tip(tipKey)" />
+      <span class="ct-ico"><Icon :name="icon" :size="26" :stroke="1.9" /></span>
+      <span class="ct-text">{{ title }}<small class="pdf-only">{{ t(`table.${kind}Sub`) }}</small></span>
+      <InfoTooltip v-bind="tip(tipKey)" />
     </h3>
 
     <div class="table-wrap">
@@ -144,19 +147,34 @@ const tipKey = computed(() => META[props.kind].tip);
   box-shadow: var(--shadow);
   padding: calc(13px + 5 * var(--tall)) calc(16px + 4 * var(--tall));
 }
-.card-title { display: flex; align-items: center; gap: 10px; font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); margin-bottom: calc(9px + 3 * var(--tall)); }
-.ct-ico { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--green-soft); color: var(--green); }
+/* заголовок — как в «Обзоре» (OverviewTab): значок в зелёном кружке, под названием — пояснение */
+.card-title {
+  display: flex; align-items: center; gap: calc(10px + 2 * var(--tall));
+  font-size: calc(16px + 1 * var(--tall)); font-weight: 800; color: var(--ink); line-height: 1.2;
+  margin-bottom: calc(10px + 3 * var(--tall));
+}
+.ct-ico {
+  display: flex; align-items: center; justify-content: center; flex: none;
+  width: calc(36px + 6 * var(--tall)); height: calc(36px + 6 * var(--tall)); border-radius: 50%;
+  background: #E8F3E2; color: #47903C;
+}
+.ct-ico .ico { width: calc(20px + 2 * var(--tall)); height: calc(20px + 2 * var(--tall)); }
+.ct-text { min-width: 0; }
+.ct-text small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(12px + 0.5 * var(--tall)); font-weight: 500; line-height: 1.3; }
+.ct-text small.pdf-only { display: none; }   /* в PDF включает pdf-calc.css */
 
 /* ⚠️ Таблица прокручивается ВНУТРИ карточки — страница остаётся «одним окном»:
    высота — сколько осталось на экране под шапкой, карточками и вкладками
-   (на высоком экране всё над таблицей крупнее на ~110 px — см. --tall в App.vue). */
-.table-wrap { max-height: max(240px, calc(100vh - 372px - 110 * var(--tall))); overflow: auto; border: 1px solid #EEF2F7; border-radius: 12px; }
+   (на высоком экране всё над таблицей крупнее на ~150 px — см. --tall в App.vue). */
+.table-wrap { max-height: max(240px, calc(100vh - 380px - 118 * var(--tall))); overflow: auto; border: 1px solid #E3EAF2; border-radius: 14px; }
 .dt { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+/* шапка — тёмная, как на листе расчёта в PDF (04.12.2026: «и все таблицы» — как в КП) */
 .dt th {
   position: sticky; top: 0; z-index: 1;
-  background: #F3F6FA; color: var(--ink-2);
+  background: linear-gradient(180deg, #24466F, #1C3A60); color: #FFFFFF;
   font-size: calc(12.5px + 0.5 * var(--tall)); font-weight: 700; text-align: center;
-  padding: calc(11px + 2 * var(--tall)) 10px; border-bottom: 1px solid var(--line);
+  padding: calc(11px + 2 * var(--tall)) 10px; border-bottom: 1px solid #2D4F78;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 .dt td {
   padding: calc(9px + 2 * var(--tall)) 10px; text-align: center;
@@ -165,8 +183,10 @@ const tipKey = computed(() => META[props.kind].tip);
 }
 .dt tbody tr:nth-child(even) td { background: #FAFCFE; }
 .dt tbody tr:hover td { background: var(--blue-soft); }
-.dt tbody tr.last td { font-weight: 800; }
-.dt tfoot td { font-weight: 800; background: #F3F6FA; position: sticky; bottom: 0; }
+/* итог — зелёным, как в PDF: последняя строка «Накоплений по годам» и «Итого» графика взносов */
+.dt tbody tr.last td, .dt tbody tr.last:hover td { font-weight: 800; background: #E8F5E0; color: #2E7A2A; }
+.dt tfoot td { font-weight: 800; background: #E8F5E0; color: #2E7A2A; position: sticky; bottom: 0; }
+.dt tfoot .c-date { color: #2E7A2A; }
 .c-date { color: var(--ink-2); }
 .c-total { color: var(--green); font-weight: 800; }
 .c-bonus { color: #C98A10; }
@@ -175,11 +195,12 @@ const tipKey = computed(() => META[props.kind].tip);
 /* «Накопления по годам» — вертикальная сетка между столбцами (просьба заказчика 02.12.2026):
    на телефоне столбцы узкие, и без линий непонятно, какое значение к какому столбцу относится.
    Линия — тенью внутри ячейки, а не border: едет вместе с липкой шапкой, видна и в PDF. */
-.dt--sched th + th { box-shadow: inset 1px 0 0 #D9E2EC; }
+.dt--sched th + th { box-shadow: inset 1px 0 0 #3A5C86; }
 .dt--sched td + td { box-shadow: inset 1px 0 0 #E4EAF2; }
 /* «График взносов» в две половины: между ними — линия (тенью внутри ячейки: она едет вместе
    с липкой шапкой и «Итого»); подсветка при наведении — только у половины под курсором */
 .dt--pay .sep { box-shadow: inset 2px 0 0 #DCE4EE; }
+.dt--pay th.sep { box-shadow: inset 2px 0 0 #3A5C86; }
 .pay-single { display: none; }
 @media (max-width: 720px) {
   .pay-split { display: none; }
@@ -192,7 +213,10 @@ const tipKey = computed(() => META[props.kind].tip);
 
 @media (max-width: 720px) {
   .card { padding: 12px; }
-  .card-title { font-size: 16.5px; }
+  .card-title { font-size: 16px; gap: 10px; }
+  .ct-ico { width: 34px; height: 34px; }
+  .ct-ico .ico { width: 19px; height: 19px; }
+  .ct-text small { font-size: 11px; }
   .dt th { font-size: 10.5px; padding: 8px 5px; }
   .dt td { font-size: 12px; padding: 7px 5px; }
 }

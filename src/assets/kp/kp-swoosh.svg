@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="240" viewBox="0 0 600 120">
+  <!-- Зелёная волна КП (шапка, карточка «Сумма на образование»): полоса тоньше слева, лайм → зелёный -->
+  <defs>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#BBD034" stop-opacity="0"/>
+      <stop offset="0.42" stop-color="#BBD034" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#5BA63A"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F1F8C8" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#F1F8C8" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <path d="M0 118 C 170 112 380 86 600 6 L 600 48 C 390 104 180 120 0 120 Z" fill="url(#band)"/>
+  <path d="M60 114 C 240 104 420 72 600 16" fill="none" stroke="url(#line)" stroke-width="2.6"/>
+</svg>

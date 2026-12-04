@@ -24,8 +24,8 @@
  *   7. Рисуется частями (03.12.2026): КП и расчёт — каждая часть отдельно и не больше нескольких
  *      листов за раз. Холст браузера не может быть выше 32 767 px (а в Safari на iPhone — больше
  *      ~16,7 млн px площади); с длинным графиком взносов листы одним холстом к нему подходили.
- *   8. Приложение — перечни вузов и колледжей с логотипами, адресами и контактами (если на странице КП
- *      стоит галочка) — в конце файла и не картинкой, а текстом: composables/pdfAppendix.js.
+ *   8. Приложение — перечни вузов и колледжей с логотипами, адресами и контактами (какие отмечены
+ *      галочками «Вузы» / «Колледжи» на странице КП) — в конце файла и не картинкой, а текстом: composables/pdfAppendix.js.
  *
  * ⚠️ html2canvas рисует <svg> плохо: без внешних CSS (цвета, толщины) и с ошибками масштаба.
  *    Поэтому в копии каждый <svg> заменён картинкой <img src="data:image/svg+xml…">
@@ -51,6 +51,23 @@ const INNER_W = PDF_W - MARGIN * 2 * PT;                    // 750 pt
 const INNER_H = PDF_H - MARGIN * 2 * PT;                    // 1078 pt
 const PAGE_PX = Math.floor(PAGE_W * SCALE * INNER_H / INNER_W);   // высота листа на холсте
 const PAGE_H = PAGE_PX / SCALE;                             // она же в px вёрстки (≈ 1437)
+/** Лист для предпросмотра на странице КП: содержимое PAGE_W × PAGE_H, поля MARGIN (px вёрстки). */
+export const SHEET = { W: PAGE_W, H: PAGE_H, MARGIN };
+
+/**
+ * Блоки листов расчёта — конструктор КП (04.12.2026, пользователь: «каждый блок добавить или исключить»):
+ * ключ (kpInfo.blocks) → что убрать из копии для PDF. Таблицы — панели вкладок с data-kp (InsuranceCalculator).
+ */
+const CALC_BLOCKS = {
+  cSums: '.hero',
+  cStructure: '.card.structure',
+  cChart: '.card.chart',
+  cCoverage: '.card.coverage',
+  cSchedule: '[data-kp="cSchedule"]',
+  cSurrender: '[data-kp="cSurrender"]',
+  cPayments: '[data-kp="cPayments"]',
+};
+export const CALC_KEYS = Object.keys(CALC_BLOCKS);
 
 // Шрифт КП — для всего файла (см. п. 4)
 const PDF_FONT = "'NeoSansPro', 'TengeSign', -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
@@ -128,13 +145,25 @@ async function waitCloneFonts(doc) {
   await doc.fonts.ready;
 }
 
-/** Копия «как при печати»: обёртка .pdf-root = [КП] + [рамка расчёта]. */
-function buildPrintableCopy(frame) {
-  const copy = frame.cloneNode(true);
-  inlineSvgStyles(frame, copy);
+/**
+ * Копия «как при печати»: обёртка .pdf-root = [КП] + [рамка расчёта].
+ * calcOff — выключенные блоки листов расчёта (CALC_KEYS); выключены все — листов расчёта нет.
+ */
+function buildPrintableCopy(frame, { calcOff = [] } = {}) {
+  // Листы расчёта — в виде для PDF (.app-frame.pdf-calc, styles/pdf-calc.css; макеты пользователя 04.12.2026).
+  // Класс — и у живой рамки, пока снимаются стили рисунков: цвета значков (currentColor) берутся из её
+  // вычисленных стилей. Снимается в той же задаче — экран между этим не перерисовывается.
+  frame.classList.add('pdf-calc');
+  let copy;
+  try {
+    copy = frame.cloneNode(true);   // с классом pdf-calc
+    inlineSvgStyles(frame, copy);
+  } finally {
+    frame.classList.remove('pdf-calc');
+  }
   // ── Файл не зависит от экрана, с которого его скачали (03.12.2026: «тексты, объекты не так стоят») ──
   // График: вместо экранного (на телефоне — с повёрнутыми годами, на большом мониторе — крошечный)
-  // рисунок для PDF, 900 × 300, всегда в компьютерном виде (AccumulationChart, .chart-svg--print)
+  // рисунок для PDF (650 × 310), всегда в компьютерном виде (AccumulationChart, .chart-svg--print)
   copy.querySelectorAll('.chart-svg:not(.chart-svg--print)').forEach((s) => s.remove());
   copy.querySelectorAll('.chart-svg--print').forEach((s) => { s.style.display = 'block'; });
   // «Обзор» — в одну колонку: раскрытый расчёт «Из чего складывается сумма» на всю ширину, под ним график
@@ -171,6 +200,10 @@ function buildPrintableCopy(frame) {
   copy.querySelectorAll('img.chart-svg').forEach((img) => {
     img.style.position = 'static'; img.style.width = '100%'; img.style.height = 'auto';
   });
+  // конструктор КП: выключенные блоки расчёта — вон; «Обзор» без карточек — без пустой панели
+  for (const k of calcOff) copy.querySelectorAll(CALC_BLOCKS[k] || '#none').forEach((el) => el.remove());
+  copy.querySelectorAll('[data-kp="overview"]').forEach((el) => { if (!el.querySelector('.card')) el.remove(); });
+  const calcOn = CALC_KEYS.some((k) => !calcOff.includes(k));
   // суммы в крупных карточках «набегают» анимацией — в файл пишем итоговые значения
   copy.querySelectorAll('[data-final]').forEach((el) => { if (el.dataset.final) el.textContent = el.dataset.final; });
   // Размеры «от высоты окна» в файл не переносим: PDF всегда в компактном виде
@@ -189,41 +222,15 @@ function buildPrintableCopy(frame) {
   const kp = copy.querySelector('.kp');
   if (kp) {
     kp.style.display = 'block';
+    // блоки КП — подряд (конструктор КП, 04.12.2026): что не помещается — целиком на следующий лист (paginate,
+    // .kp-avoid); со всеми блоками выходят те же три листа, что по макетам
     doc.appendChild(kp);
     copy.classList.add('pdf-break');
   }
   // приложение (перечни вузов и колледжей) — в PDF текстом, не этой копией (п. 8)
   copy.querySelector('.kp-appx')?.remove();
-  doc.appendChild(copy);
+  if (calcOn) doc.appendChild(copy);
   return doc;
-}
-
-/**
- * Фото в карточках «Сумма на образование» / «Страховая сумма» — CSS-фон (cover, по правому краю).
- * Фон html2canvas сперва ужимает до размера в px вёрстки и только потом увеличивает в масштаб
- * холста — в PDF фото выходило мутным («картинки в ужасном качестве», 03.12.2026). Обычную
- * картинку он рисует прямо из файла 3200 × 400. Поэтому в копии фон заменён <img> того же
- * размера и места, что дал бы cover (object-fit html2canvas не понимает — размер считаем сами).
- */
-async function heroPhotosAsImg(root) {
-  const win = root.ownerDocument.defaultView;
-  await Promise.all(Array.from(root.querySelectorAll('.hero-card')).map(async (card) => {
-    const m = /url\(["']?(.*?)["']?\)/.exec(win.getComputedStyle(card).backgroundImage);
-    if (!m) return;
-    const img = root.ownerDocument.createElement('img');
-    img.alt = '';
-    img.src = m[1];
-    try { await img.decode(); } catch { return; }            // не загрузилась — пусть остаётся фон
-    const W = card.clientWidth, H = card.clientHeight;      // область фона — внутри рамки карточки
-    const k = Math.max(W / img.naturalWidth, H / img.naturalHeight);
-    const w = img.naturalWidth * k, h = img.naturalHeight * k;
-    Object.assign(img.style, {
-      position: 'absolute', right: '0', top: `${(H - h) / 2}px`, width: `${w}px`, height: `${h}px`,
-      maxWidth: 'none', margin: '0', pointerEvents: 'none', zIndex: '0',
-    });
-    card.style.backgroundImage = 'none';
-    card.prepend(img);                                      // текст карточки (.body, z-index 1) — сверху
-  }));
 }
 
 /** Невидимый iframe шириной в лист: та же ширина окна, что у html2canvas (см. п. 2). */
@@ -284,11 +291,13 @@ async function mountInFrame(doc) {
   }
   // крупные суммы (v-fit-text) — подогнать заново по ширине листа, а не окна, где нажали «Скачать»
   refitText(root);
-  await heroPhotosAsImg(root);
   await Promise.all(Array.from(root.querySelectorAll('img')).map((img) => (img.decode ? img.decode().catch(() => {}) : null)));
   const win = iframe.contentWindow;
   return { iframe, root, win, html2canvas: win.html2canvas };
 }
+
+// Сколько первых строк таблицы держится на одном листе с заголовком карточки и шапкой таблицы
+const MIN_HEAD_ROWS = 3;
 
 /** Сдвинуть блок вниз (margin-top), чтобы он начался ровно на отметке target. */
 function pushDown(el, target, topOf) {
@@ -306,8 +315,7 @@ function splitTable(tr, target, topOf) {
   const body = tr.parentElement;
   // Разрыв сразу под шапкой или после 1–2 строк — на новый лист вся карточка: заголовок, шапка и
   // строки вместе (03.12.2026: «График оплаты взносов» начинался внизу листа шапкой и одной строкой)
-  const MIN_ROWS = 3;
-  if (!table.classList.contains('pdf-tail') && body === table.tBodies[0] && Array.prototype.indexOf.call(body.rows, tr) < MIN_ROWS) {
+  if (!table.classList.contains('pdf-tail') && body === table.tBodies[0] && Array.prototype.indexOf.call(body.rows, tr) < MIN_HEAD_ROWS) {
     pushDown(table.closest('.card') || table, target, topOf);
     return;
   }
@@ -357,7 +365,8 @@ function contentBottom(root) {
 function paginate(root) {
   const top0 = () => root.getBoundingClientRect().top;
   const topOf = (el) => el.getBoundingClientRect().top - top0();
-  const units = Array.from(root.querySelectorAll(['.pdf-break', ...KEEP, 'tbody > tr'].join(', ')));
+  const keep = KEEP.join(', ');
+  const units = Array.from(root.querySelectorAll(['.pdf-break', ...KEEP, '.card', 'tbody > tr'].join(', ')));
   for (const el of units) {
     if (!el.isConnected) continue;
     const r = el.getBoundingClientRect();
@@ -366,6 +375,18 @@ function paginate(root) {
     if (el.classList.contains('pdf-break')) {                // расчёт — с нового листа
       const rest = top % PAGE_H;
       if (rest > 0.5 && PAGE_H - rest > 0.5) pushDown(el, top - rest + PAGE_H, topOf);
+      continue;
+    }
+    if (el.classList.contains('card') && !el.matches(keep)) {
+      // Карточка с таблицей: заголовок, шапка и первые строки — на одном листе. Разрыв между верхом
+      // карточки и первой строкой строки не задевает, и раньше на листе оставалась полоска карточки,
+      // а заголовок уходил на следующий (04.12.2026, листы расчёта по макетам).
+      const table = Array.from(el.querySelectorAll('table')).find((t) => t.getBoundingClientRect().height > 0);
+      const rows = table && table.tBodies[0] ? table.tBodies[0].rows : [];
+      if (!rows.length) continue;
+      const headBottom = rows[Math.min(MIN_HEAD_ROWS, rows.length) - 1].getBoundingClientRect().bottom - top0();
+      const pageEnd = (Math.floor((top + 0.5) / PAGE_H) + 1) * PAGE_H;
+      if (headBottom > pageEnd + 0.5 && headBottom - top <= PAGE_H) pushDown(el, pageEnd, topOf);
       continue;
     }
     if (r.height > PAGE_H - 2) continue;                     // выше листа — делится внутри
@@ -406,6 +427,7 @@ async function renderSheets({ root, win, html2canvas }, scale, onPage) {
   for (let s = 0; s < segs.length; s++) {
     const el = segs[s];
     const height = (s + 1 < segs.length ? tops[s + 1] : rootH) - tops[s];
+    if (height < 2) continue;                                // пустая часть (блоки выключены) — не лист
     let pages = Math.max(1, Math.ceil((height * scale - 4) / pagePx));     // хвост в пару px — не лист
     const lastText = contentBottom(el);
     if (lastText > 0) while (pages > 1 && lastText * scale <= (pages - 1) * pagePx + 1) pages--;
@@ -435,10 +457,11 @@ async function renderSheets({ root, win, html2canvas }, scale, onPage) {
  * качество»), а тень карточки html2canvas рисовал прямоугольником.
  * @returns {Promise<string[]>} листы — data:image/jpeg, шириной 1000 × scale px
  */
-export async function renderCalcPages(frame, { scale = 2 } = {}) {
+export async function renderCalcPages(frame, { scale = 2, calcOff = [] } = {}) {
   await loadKpFonts();
-  const doc = buildPrintableCopy(frame);
+  const doc = buildPrintableCopy(frame, { calcOff });
   doc.querySelector('.kp')?.remove();
+  if (!doc.children.length) return [];                      // все блоки расчёта выключены
   const mounted = await mountInFrame(doc);
   try {
     paginate(mounted.root);
@@ -461,22 +484,49 @@ export async function renderCalcPages(frame, { scale = 2 } = {}) {
   }
 }
 
+/** Настройки перечней для drawEduAppendix / planEduAppendix — одни для файла и предпросмотра. */
+export function appendixOptions(i18n, parts) {
+  return {
+    pageH: PAGE_H, margin: MARGIN, pt: PT, pageSize: [PDF_W, PDF_H],
+    crumb: i18n.t('kp.appendixEyebrow'), note: i18n.t('kp.appendixNote'),
+    cols: ['kp.appendixColAgr', 'kp.appendixColName', 'edu.address', 'edu.contacts', 'edu.site'].map((k) => i18n.t(k)),
+    cont: i18n.t('kp.appendixCont'),
+    agrDate: (date) => i18n.t('kp.appendixAgrDate', { date }),
+    // плитки в шапке перечня — число вузов и колледжей, что приложены к КП (04.12.2026, макет)
+    stats: parts.map((p) => ({ kind: p.kind, total: p.total, word: p.word })),
+    orgs: (n) => i18n.tn('kp.appendixOrgs', n),
+  };
+}
+
+/**
+ * Предпросмотр приложения: на каких листах какие организации — тем же расчётом, что в файле (pdfAppendix.js).
+ * @returns {Promise<{ parts: object[], plan: object[] }>}
+ */
+export async function planAppendix(lists, i18n, eduKinds) {
+  const [{ jsPDF }, { planEduAppendix }] = await Promise.all([import('jspdf'), import('./pdfAppendix.js')]);
+  const pdf = new jsPDF({ unit: 'pt', format: [PDF_W, PDF_H], orientation: 'portrait' });
+  const parts = appendixParts(lists, i18n, eduKinds);
+  return { parts, plan: await planEduAppendix(pdf, parts, appendixOptions(i18n, parts)) };
+}
+
 /**
  * @param {HTMLElement} frame  корневой элемент калькулятора (.app-frame)
- * @param {{ filename: string }} opts
+ * @param {{ filename: string, eduKinds?: string[], calcOff?: string[] }} opts
+ *   eduKinds — перечни в конце PDF: ['vuz', 'college'], один из них или [] (галочки на странице КП, kpEduKinds);
+ *   calcOff — выключенные блоки листов расчёта (CALC_KEYS, конструктор КП)
  */
-export async function downloadPdf(frame, { filename }) {
+export async function downloadPdf(frame, { filename, eduKinds = [], calcOff = [] }) {
   const { jsPDF } = await import('jspdf');
-  // приложение — если оно на странице (KpEduAppendix: страница КП открыта, галочка стоит)
-  const appendix = frame.querySelector('.kp-appx')
-    ? Promise.all([import('./pdfAppendix.js'), loadEduLists()]) : null;
-  appendix?.catch(() => {});                                  // ошибку покажет await ниже, не «необработанной»
+  const extras = import('./pdfAppendix.js');                 // перечни и номера страниц (шрифт КП в файле)
+  const appendix = eduKinds.length ? loadEduLists() : null;
+  extras.catch(() => {});                                     // ошибку покажет await ниже, не «необработанной»
+  appendix?.catch(() => {});
   // холст рисует шрифтом основной страницы — он должен быть загружен; картинки КП — тоже
   await Promise.all([
     loadKpFonts(),
     ...Array.from(frame.querySelectorAll('.kp img')).map((img) => (img.decode ? img.decode().catch(() => {}) : null)),
   ]);
-  const mounted = await mountInFrame(buildPrintableCopy(frame));
+  const mounted = await mountInFrame(buildPrintableCopy(frame, { calcOff }));
   try {
     paginate(mounted.root);
     const pdf = new jsPDF({ unit: 'pt', format: [PDF_W, PDF_H], orientation: 'portrait', compress: true });
@@ -493,16 +543,16 @@ export async function downloadPdf(frame, { filename }) {
       pdf.addImage(page.toDataURL('image/jpeg', 0.92), 'JPEG', MARGIN * PT, MARGIN * PT, INNER_W, h * INNER_W / canvas.width);
     });
     page.width = 0;                                           // освободить память холста
+    const { drawEduAppendix, drawPageNumbers } = await extras;
+    const i18n = useI18n();
     if (appendix) {
-      const [{ drawEduAppendix }, lists] = await appendix;
-      const i18n = useI18n();
-      await drawEduAppendix(pdf, appendixParts(lists, i18n), {
-        pageH: PAGE_H, margin: MARGIN, pt: PT, pageSize: [PDF_W, PDF_H],
-        crumb: i18n.t('kp.appendixEyebrow'), note: i18n.t('kp.appendixNote'),
-        cols: ['edu.name', 'edu.address', 'edu.contacts', 'edu.site'].map((k) => i18n.t(k)),
-        cont: i18n.t('kp.appendixCont'),
-      });
+      const parts = appendixParts(await appendix, i18n, eduKinds);
+      await drawEduAppendix(pdf, parts, appendixOptions(i18n, parts));
+      // КП и расчёт выключены целиком — перечни с первого листа: пустой лист jsPDF — вон
+      if (n === 0) pdf.deletePage(1);
     }
+    // «Стр. N из X» — справа внизу каждого листа, последним (поверх всего)
+    await drawPageNumbers(pdf, (no, total) => i18n.t('kp.pageOf', { n: no, total }), { pageW: PDF_W, pageH: PDF_H, right: MARGIN * PT });
     pdf.save(filename);
   } finally {
     mounted.iframe.remove();

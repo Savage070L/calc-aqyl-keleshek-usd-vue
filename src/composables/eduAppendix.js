@@ -1,13 +1,16 @@
 /**
  * Приложение к КП — перечни вузов и колледжей по городам, с теми же данными, что на вкладках «Вузы» / «Колледжи»:
- * логотип, название и сокращения, адрес, телефоны, почта, сайт (03.12.2026, заказчик: сначала «про вузы нужно
- * добавить списки и колледжи», затем «в КП также с логотипами, контактами, адресами, со всеми данными. Также как
- * в калькуляторе»). № строки и соглашения «Финансового центра» клиенту не нужны — их нет, как в окне «О продукте».
+ * соглашение с «Финансовым центром» (№ и дата), логотип, название и сокращения, адрес, телефоны, почта, сайт
+ * (03.12.2026, заказчик: сначала «про вузы нужно добавить списки и колледжи», затем «в КП также с логотипами,
+ * контактами, адресами, со всеми данными. Также как в калькуляторе», затем «где номер соглашения и от?»).
+ * Номера строки перечня нет: по городам он идёт вразбивку.
  * Одна раскладка для двух мест:
  *   • страница КП и печать браузера — KpEduAppendix.vue (HTML);
  *   • PDF — pdfAppendix.js: там перечни рисуются текстом (а не картинкой, как остальные листы).
  *
- * Города — по алфавиту, сёла — одной группой (по названию села), без города — в конце; внутри города — по алфавиту.
+ * Города — по числу организаций («давай города перечислять в порядке сколько вузов или колледжей там есть»), при
+ * равенстве — по алфавиту; затем сёла одной группой (по названию села) и в конце — без города, как кнопки городов на
+ * вкладках. Внутри города — по алфавиту.
  * Город — из перечня «Финансового центра», а если там его нет — из адреса с сайта («Алматы, ул. …»,
  * «Павлодар, с. Успенка, …»): так колледж стоит в своём городе, а не в конце.
  * Перезаключённое соглашение — в перечне вторая строка с тем же названием в том же городе (4 вуза и 12 колледжей):
@@ -15,7 +18,7 @@
  * организации для КП — tools/edu/web/enrich.py (place_of, institutions) → src/data/edu-counts.json.
  * Без ретроспективных проверок в регулярных выражениях (?<=…): старый Safari на iPhone их не знает.
  */
-import { siteOf, akaShort } from './eduFormat.js';
+import { siteOf, akaShort, agrNo, agrDate } from './eduFormat.js';
 
 const VILLAGE = '~village';
 const NO_CITY = '~none';
@@ -82,6 +85,8 @@ function itemOf(x, kind, place) {
     village: place.village || '',
     listed: Boolean(place.listed),
     aka: akaShort(x),
+    // соглашение: «№ 1» и дата; у повторной строки перечня — второе соглашение
+    agreements: [{ no: agrNo(x.agr), date: agrDate(x.date) }].filter((a) => a.no || a.date),
     logo: x.logo || '',                                            // public/edu-logos/*.webp (96 × 96)
     // адрес из перечня и с сайта, если он другой (данные уже без совпадающих — enrich.py)
     address: [x.address, x.webAddress].filter(Boolean).map(clean),
@@ -99,12 +104,14 @@ function merge(a, b) {
   a.logo = a.logo || b.logo;
   a.aka = a.aka || b.aka;
   a.region = a.region || b.region;
+  a.agreements.push(...b.agreements);
   a.address.push(...b.address);
   a.phones.push(...b.phones);
   a.emails.push(...b.emails);
   a.sites.push(...b.sites);
 }
 function finish(it) {
+  it.agreements = uniq(it.agreements, (a) => `${a.no}|${a.date}`);
   it.address = uniqAddr(it.address);
   it.phones = uniq(it.phones, digits);
   it.emails = uniq(it.emails, (e) => e.toLowerCase());
@@ -127,13 +134,15 @@ function groupsOf(list, kind, t) {
   }
   const label = (k) => (k === VILLAGE ? t('edu.villages') : k === NO_CITY ? t('kp.appendixNoCity') : k);
   return [...map.entries()]
-    .sort(([a], [b]) => ((a === NO_CITY) - (b === NO_CITY)) || ((a === VILLAGE) - (b === VILLAGE)) || collator.compare(a, b))
     .map(([k, g]) => {
       const items = [...g.values()].map(finish);
       // сёла — по названию села, внутри — по названию организации
       items.sort((a, b) => (k === VILLAGE && collator.compare(a.village, b.village)) || collator.compare(a.key, b.key));
       return { key: k, label: label(k), count: items.length, items };
-    });
+    })
+    // города — по числу организаций, при равенстве — по алфавиту; сёла и «без города» — в конце
+    .sort((a, b) => ((a.key === NO_CITY) - (b.key === NO_CITY)) || ((a.key === VILLAGE) - (b.key === VILLAGE))
+      || (b.count - a.count) || collator.compare(a.label, b.label));
 }
 
 function partOf(kind, list, t, tn) {
@@ -151,9 +160,10 @@ function partOf(kind, list, t, tn) {
 /**
  * @param {{ vuz: object[], college: object[] }} lists  src/data/edu-*.json (composables/eduLists.js)
  * @param {{ t: Function, tn: Function }} i18n           useI18n()
+ * @param {string[]} [kinds]  какие перечни включены в КП (kpEduKinds: галочки «Вузы» / «Колледжи» на странице КП)
  * @returns {{ kind, title, total, word, groups: { key, label, count, items }[] }[]}
- *   item: { id, name, sub, logo, address[], region, phones[], emails[], sites[{ href, text }] }
+ *   item: { id, name, sub, agreements[{ no, date }], logo, address[], region, phones[], emails[], sites[{ href, text }] }
  */
-export function appendixParts(lists, { t, tn }) {
-  return [partOf('vuz', lists.vuz, t, tn), partOf('college', lists.college, t, tn)];
+export function appendixParts(lists, { t, tn }, kinds = ['vuz', 'college']) {
+  return ['vuz', 'college'].filter((k) => kinds.includes(k)).map((k) => partOf(k, lists[k], t, tn));
 }
